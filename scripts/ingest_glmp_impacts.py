@@ -799,5 +799,21 @@ def main():
     lock_fd.close()
     conn.close()
 
+    # Added 2026-11-30: this process has been segfaulting every single run,
+    # consistently AFTER this point -- all real work (upserts, commit, lock
+    # release) is already done by here, confirmed via the cron log showing
+    # "ingest complete" logged every hour before the crash. The lock-
+    # contention and no-airports early exits above (plain sys.exit()) have
+    # never shown this crash, only this success path has, which points at
+    # native cleanup in cfgrib/eccodes (heavily used above, in
+    # build_kdtree_from_file/read_grib_all_hours) racing something during
+    # normal Python interpreter teardown -- not a bug in this script's own
+    # logic. os._exit() skips that teardown (atexit/GC/__del__) entirely by
+    # going straight to the exit syscall, which is safe here specifically
+    # because nothing after this point needs it: the DB connection and lock
+    # file are already explicitly closed above, and logging.FileHandler
+    # flushes per record, not at exit.
+    os._exit(0)
+
 if __name__ == '__main__':
     main()
