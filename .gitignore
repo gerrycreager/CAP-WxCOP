@@ -11,8 +11,6 @@ dist/
 downloads/
 data/srtm_cache/
 # SRTM terrain tiles -- large binary, re-derivable, cached on demand
-data/mef_archive/
-# Generated/archived MEF issuance output, not source
 .DS_Store
 # Editor
 *.egg
