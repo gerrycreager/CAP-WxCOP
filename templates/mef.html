@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <link rel="icon" href="data:,">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CAP Mission Execution Forecast</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; color: #222; background: #f4f6f5; padding-top: 44px; }
+
+        #titleBar {
+            position: fixed; top: 0; left: 0; right: 0; height: 44px;
+            background: linear-gradient(135deg, #1a3a2a, #2c5f41);
+            color: white; display: flex; align-items: center;
+            padding: 0 16px; z-index: 1100; gap: 16px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.5);
+        }
+        #titleBar .tb-home { color: white; text-decoration: none; font-size: 18px; opacity: 0.85; flex-shrink: 0; }
+        #titleBar .tb-home:hover { opacity: 1; }
+        #titleBar .tb-title { font-size: 16px; font-weight: 700; letter-spacing: 0.03em; flex: 1; }
+        #titleBar .tb-utc { font-size: 13px; font-family: 'Courier New', monospace; opacity: 0.85; flex-shrink: 0; }
+
+        .wrap { max-width: 1100px; margin: 0 auto; padding: 16px; }
+
+        .panel { background: white; border: 1px solid #ddd; border-radius: 6px; padding: 14px; margin-bottom: 14px; }
+        .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: #2c5f41; margin-bottom: 10px; }
+
+        .preset-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+        .preset-btn {
+            padding: 8px 14px; border: 2px solid #ccc; border-radius: 4px; background: white;
+            cursor: pointer; font-size: 13px; font-weight: 600; color: #444;
+        }
+        .preset-btn:hover { border-color: #888; }
+        .preset-btn.active { border-color: #2c5f41; background: #2c5f41; color: white; }
+
+        .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 10px; }
+        .form-field { display: flex; flex-direction: column; gap: 3px; }
+        .form-field label { font-size: 11px; font-weight: 700; color: #666; text-transform: uppercase; }
+        .form-field input, .form-field select {
+            padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px;
+        }
+
+        #missionFields { display: none; }
+        #missionFields.show { display: block; }
+
+        .route-leg-row { display: grid; grid-template-columns: 20px 90px 75px 62px 65px 65px 90px 28px; gap: 6px; align-items: center; margin-bottom: 6px; }
+        .route-leg-row input, .route-leg-row select { padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; width: 100%; }
+        .route-leg-row .leg-icao { text-transform: uppercase; }
+        .route-leg-header { font-size: 11px; font-weight: 700; color: #666; text-transform: uppercase; margin-bottom: 4px; }
+        .leg-num { font-size: 12px; font-weight: 700; color: #666; text-align: right; }
+        .leg-remove { border: 1px solid #ccc; border-radius: 4px; background: white; cursor: pointer; color: #b71c1c; font-weight: 700; }
+        .leg-remove:hover { border-color: #b71c1c; }
+
+        button.primary-btn {
+            padding: 8px 16px; border: none; border-radius: 4px; background: #2c5f41; color: white;
+            font-size: 13px; font-weight: 700; cursor: pointer;
+        }
+        button.primary-btn:hover { background: #1a3a2a; }
+        button.secondary-btn {
+            padding: 8px 16px; border: 1px solid #2c5f41; border-radius: 4px; background: white;
+            color: #2c5f41; font-size: 13px; font-weight: 700; cursor: pointer;
+        }
+        label.checkbox-label { font-weight: 400; text-transform: none; display: flex; align-items: center; gap: 5px; }
+
+        .actions-row { display: flex; gap: 10px; margin: 10px 0; flex-wrap: wrap; align-items: center; }
+        #errorBox { color: #b71c1c; font-weight: 700; padding: 8px; display: none; }
+        #emailResult { font-size: 12px; margin-left: 8px; }
+
+        /* ---- rendered report fragment (from mef_engine.render_body_html) ---- */
+        #report { background: white; border: 1px solid #ddd; border-radius: 6px; padding: 16px 18px; overflow-x: auto; }
+        #report h1 { font-size: 1.3em; margin-bottom: 4px; color: #1a3a2a; }
+        #report .mef-meta { font-size: 13px; color: #444; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid #eee; }
+        #report h2 { font-size: 1.0em; text-transform: uppercase; letter-spacing: 0.03em; color: #2c5f41; margin: 1.1em 0 .4em; border-bottom: 2px solid #2c5f41; padding-bottom: 3px; }
+        #report p { margin: 0 0 .5em; font-size: 13px; line-height: 1.45; }
+        #report table { border-collapse: collapse; width: 100%; font-size: 12px; margin: .3em 0 .8em; }
+        #report th, #report td { border: 1px solid #ccc; padding: 4px 7px; text-align: left; }
+        #report th { background: #2c5f41; color: white; font-size: 11px; text-transform: uppercase; }
+        #report ul { margin: 0 0 .8em 1.2em; font-size: 13px; }
+        #report td.chip-GREEN  { background: #43a047; color: #fff; }
+        #report td.chip-YELLOW { background: #fdd835; color: #4a3f00; font-weight: 600; }
+        #report td.chip-RED    { background: #e53935; color: #fff; font-weight: 600; }
+        #report td.chip-UNKNOWN{ background: #9e9e9e; color: #fff; }
+
+        /* ---- Ground Team Activities MEF (multi-site) -- Tufte-informed
+           light theme, deliberately its own visual language per Gerry's
+           2026-12-03 review; see scripts/ground_team_mef.py render_html() ---- */
+        #groundTeamFields { display: none; }
+        #groundTeamFields.show { display: block; }
+        .site-row { display: grid; grid-template-columns: 20px 1.6fr 70px 95px 95px 75px 1fr 28px; gap: 6px; align-items: center; margin-bottom: 6px; }
+        .site-row input, .site-row select { padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; width: 100%; }
+        .site-row .site-icao { text-transform: uppercase; }
+        .site-row-header { font-size: 11px; font-weight: 700; color: #666; text-transform: uppercase; margin-bottom: 4px; }
+
+        #groundReport { display: none; }
+        #groundReport.show { display: block; }
+        #groundReport .gtm-root {
+            --bg: #faf9f6; --panel: #eee9dd; --accent: #2c5f41;
+            --border: #ddd6c4; --row0: #f6f3ea; --row1: #efeadb; --text: #1a1a2e; --muted: #5a5648;
+            background: var(--bg); color: var(--text); padding: 4px; font-size: 16px; border-radius: 6px;
+        }
+        #groundReport .gtm-banner { background: #fdf0d8; color: #6b4300; padding: 10px 14px; border-radius: 6px; margin-bottom: 14px; font-size: 13px; }
+        #groundReport .sitepanel { background: #eee9dd; border-radius: 8px; padding: 16px 20px; margin-bottom: 10px; }
+        #groundReport .sitehead h2 { margin: 0 0 2px; font-size: 1.3em; }
+        #groundReport .siterole { font-weight: bold; color: var(--muted); }
+        #groundReport .sitemeta { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+        #groundReport .tablewrap { overflow-x: auto; }
+        #groundReport table { border-collapse: collapse; width: 100%; }
+        #groundReport th, #groundReport td { border: none; border-bottom: 1px solid var(--border); padding: 5px 9px; text-align: center; font-size: 13px; }
+        #groundReport th.rowlabel, #groundReport td.rowlabel { text-align: left; font-weight: bold; white-space: nowrap; }
+        #groundReport .daymark { font-weight: bold; }
+        #groundReport .dayend { border-right: 4px solid var(--accent) !important; }
+        #groundReport .d0 { background: var(--row0); }
+        #groundReport .d1 { background: var(--row1); }
+        #groundReport .stoplight { font-weight: bold; }
+        #groundReport .drv { display: inline-block; background: rgba(0,0,0,.15); border-radius: 3px; padding: 0 4px; margin: 0 2px; font-size: 10px; }
+        #groundReport .legend { font-size: 11px; color: var(--muted); margin-top: 8px; }
+        #groundReport .legend-item { margin-right: 14px; }
+        #groundReport .transit { background: #e7f0ea; border-radius: 6px; padding: 8px 16px; margin: 6px 0; font-size: 13px; }
+        #groundReport .transit-arrow { display: inline-block; margin-right: 8px; color: var(--accent); font-weight: bold; }
+        #groundReport .gtm-footnote { font-size: 11px; color: var(--muted); margin-top: 14px; }
+        #groundReport .muted { color: var(--muted); font-size: 11px; }
+    </style>
+</head>
+<body>
+    <div id="titleBar">
+        <a class="tb-home" href="/CAP_WxCOP/">&#8962;</a>
+        <div class="tb-title">Mission Execution Forecast</div>
+        <div class="tb-utc" id="tbUtc"></div>
+    </div>
+
+    <div class="wrap">
+        <div class="panel">
+            <h2>Preset / Mission</h2>
+            <div class="preset-row" id="presetRow">
+                {% for key, label, mtype in presets %}
+                <button class="preset-btn" data-preset="{{ key }}" onclick="selectPreset('{{ key }}')">{{ label }}</button>
+                {% endfor %}
+                <button class="preset-btn" data-preset="MISSION" onclick="selectPreset('MISSION')">MISSION (real-world)</button>
+                <button class="preset-btn" data-preset="GROUNDTEAM" onclick="selectPreset('GROUNDTEAM')">GROUND TEAM (multi-site)</button>
+            </div>
+
+            <div id="missionFields">
+                <div class="form-row">
+                    <div class="form-field">
+                        <label>Mission name</label>
+                        <input type="text" id="missionName" placeholder="e.g. Post-storm survey">
+                    </div>
+                    <div class="form-field">
+                        <label>Primary / home field (ICAO)</label>
+                        <input type="text" id="missionPrimary" placeholder="KxxX" style="text-transform:uppercase;">
+                    </div>
+                    <div class="form-field">
+                        <label>Criteria profile</label>
+                        <select id="missionCriteria">
+                            <option value="capr7010_corporate" selected>Corporate (IFR-capable release tiers)</option>
+                            <option value="capr7010_afam">AFAM (VFR-only gate, 15kt flat crosswind cap)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-field" style="margin-bottom:10px;">
+                    <label>Route of flight (ordered legs out of the home field -- waypoint may be an airport, NAVAID, or fix/intersection ID)</label>
+                    <div id="routeLegHeader" class="route-leg-row route-leg-header">
+                        <span class="leg-num"></span>
+                        <span>Waypoint</span><span>Alt (ft)</span><span>Ref</span><span>TAS (kt)</span>
+                        <span>ETE (min)</span><span>On-station (min)</span><span></span>
+                    </div>
+                    <div id="routeLegs"></div>
+                    <button type="button" class="secondary-btn" style="margin-top:6px; align-self:flex-start; width:auto;" onclick="addRouteLeg()">+ Add leg</button>
+                    <div style="font-size:11px; color:#777; margin-top:4px;">ETE is optional -- leave blank to compute it from great-circle distance and TAS. Alt/Ref optional; AGL is only known where the waypoint has a published elevation (airports, NAVAIDs) -- fixes/intersections have no terrain data yet.</div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-field">
+                        <label>Return ETE to home (min)</label>
+                        <input type="number" id="missionReturnEte" placeholder="auto from TAS" min="0" style="width:120px;">
+                    </div>
+                    <div class="form-field">
+                        <label>Return TAS (kt)</label>
+                        <input type="number" id="missionReturnTas" placeholder="e.g. 120" min="0" style="width:100px;">
+                    </div>
+                </div>
+            </div>
+
+            <div id="groundTeamFields">
+                <div class="form-field" style="margin-bottom:10px;">
+                    <label>Site chain (in deployment order -- e.g. ICP &rarr; marshalling area &rarr; search area)</label>
+                    <div class="site-row site-row-header">
+                        <span></span>
+                        <span>Site name</span><span>ICAO (opt.)</span><span>Lat</span><span>Lon</span>
+                        <span>Elev (ft)</span><span>Role</span><span></span>
+                    </div>
+                    <div id="gtSites"></div>
+                    <button type="button" class="secondary-btn" style="margin-top:6px; align-self:flex-start; width:auto;" onclick="addSiteRow()">+ Add site</button>
+                </div>
+                <div class="form-row">
+                    <div class="form-field">
+                        <label>Outlook length</label>
+                        <select id="gtDays">
+                            <option value="1">1 day</option>
+                            <option value="2" selected>2 days</option>
+                            <option value="3">3 days (RRFS max coverage)</option>
+                        </select>
+                    </div>
+                    <div class="form-field">
+                        <label>Local time zone offset (hr from UTC)</label>
+                        <input type="number" id="gtTzOffset" value="-7" style="width:80px;">
+                    </div>
+                    <div class="form-field">
+                        <label>Time zone label</label>
+                        <input type="text" id="gtTzLabel" value="MST" style="width:70px;">
+                    </div>
+                    <button class="primary-btn" onclick="buildGroundTeam()">Build Ground Team MEF</button>
+                </div>
+                <div style="font-size:11px; color:#777; margin-top:4px;">
+                    Real on-demand RRFS forecast per site (6-hr blocks, out to the RRFS synoptic-cycle limit of ~3.5 days). First build after a model-cycle rollover can take up to ~30-60s while RRFS grids are fetched. PM2.5 and lightning proximity are current observations held flat across the window -- no forecast source for either exists yet.
+                </div>
+            </div>
+
+            <div class="form-row" id="commonWindowRow">
+                <div class="form-field">
+                    <label>Date (UTC)</label>
+                    <input type="date" id="winDate">
+                </div>
+                <div class="form-field">
+                    <label>Start (Z, HHMM)</label>
+                    <input type="text" id="winStart" placeholder="1300" maxlength="4" style="width:60px;">
+                </div>
+                <div class="form-field">
+                    <label>End (Z, HHMM)</label>
+                    <input type="text" id="winEnd" placeholder="2200" maxlength="4" style="width:60px;">
+                </div>
+                <button class="primary-btn" onclick="buildMef()">Build MEF</button>
+            </div>
+            <div id="errorBox"></div>
+        </div>
+
+        <div id="report" style="display:none;"></div>
+        <div id="groundReport"></div>
+
+        <div class="panel" id="actionsPanel" style="display:none;">
+            <div class="actions-row">
+                <button class="secondary-btn" onclick="downloadPdf()">Download PDF</button>
+                <input type="email" id="emailAddr" placeholder="email for on-demand snapshot" style="padding:6px 8px; border:1px solid #ccc; border-radius:4px; font-size:13px; width:240px;">
+                <button class="secondary-btn" onclick="requestEmail()">Email me this snapshot</button>
+                <span id="emailResult"></span>
+            </div>
+        </div>
+
+        <div class="panel" id="gtActionsPanel" style="display:none;">
+            <div class="actions-row">
+                <button class="secondary-btn" onclick="downloadGtPptx()">Download PPTX briefing package</button>
+                <input type="email" id="gtEmailAddr" placeholder="email for PPTX briefing package" style="padding:6px 8px; border:1px solid #ccc; border-radius:4px; font-size:13px; width:260px;">
+                <button class="secondary-btn" onclick="requestGtEmail()">Email me this PPTX</button>
+                <span id="gtEmailResult"></span>
+            </div>
+        </div>
+    </div>
+
+<script>
+let currentSelection = null;
+let lastParams = null; // the exact params used to build the current report
+
+function tick() {
+    document.getElementById('tbUtc').textContent = new Date().toISOString().slice(0,16).replace('T',' ') + 'Z';
+}
+tick(); setInterval(tick, 1000);
+
+function defaultWindow() {
+    document.getElementById('winDate').value = new Date().toISOString().slice(0,10);
+}
+defaultWindow();
+
+const GT_DEFAULT_SITES = [
+    { name: 'Colorado Wing HQ / ICP', icao: 'KCOS', lat: 38.8058, lon: -104.7008, elev_ft: 6187, role: 'ICP' },
+    { name: 'Centennial Airport', icao: 'KAPA', lat: 39.5701, lon: -104.8489, elev_ft: 5885, role: 'Marshalling' },
+    { name: 'Longmont Area Ground Search', icao: '', lat: 40.1900, lon: -105.2300, elev_ft: 5800, role: 'Search' },
+];
+
+function selectPreset(key) {
+    document.querySelectorAll('.preset-btn').forEach(b => b.classList.toggle('active', b.dataset.preset === key));
+    document.getElementById('missionFields').classList.toggle('show', key === 'MISSION');
+    document.getElementById('groundTeamFields').classList.toggle('show', key === 'GROUNDTEAM');
+    document.getElementById('commonWindowRow').style.display = (key === 'GROUNDTEAM') ? 'none' : 'flex';
+    currentSelection = key;
+    showError('');
+
+    if (key === 'GROUNDTEAM') {
+        document.getElementById('report').style.display = 'none';
+        document.getElementById('actionsPanel').style.display = 'none';
+        if (document.getElementById('gtSites').children.length === 0) {
+            GT_DEFAULT_SITES.forEach(s => addSiteRow(s));
+        }
+        return;
+    }
+    document.getElementById('groundReport').classList.remove('show');
+    document.getElementById('gtActionsPanel').style.display = 'none';
+
+    if (key !== 'MISSION') {
+        fetch(`/CAP_WxCOP/api/mef/presets`).then(r => r.json()).then(d => {
+            const p = d.presets.find(p => p.key === key);
+            if (p) {
+                document.getElementById('winStart').value = p.window_start;
+                document.getElementById('winEnd').value = p.window_end;
+            }
+        });
+    } else if (document.getElementById('routeLegs').children.length === 0) {
+        addRouteLeg();
+    }
+}
+
+function siteRowHtml(n, site) {
+    site = site || {};
+    return `<div class="site-row" data-site>
+        <span class="leg-num">${n}.</span>
+        <input type="text" class="site-name" placeholder="Site name" value="${site.name || ''}">
+        <input type="text" class="site-icao" placeholder="opt." maxlength="4" value="${site.icao || ''}">
+        <input type="number" class="site-lat" placeholder="lat" step="any" value="${site.lat ?? ''}">
+        <input type="number" class="site-lon" placeholder="lon" step="any" value="${site.lon ?? ''}">
+        <input type="number" class="site-elev" placeholder="ft" min="0" value="${site.elev_ft ?? ''}">
+        <input type="text" class="site-role" placeholder="e.g. ICP" value="${site.role || ''}">
+        <button type="button" class="leg-remove" onclick="removeSiteRow(this)">&times;</button>
+    </div>`;
+}
+
+function addSiteRow(site) {
+    document.getElementById('gtSites').insertAdjacentHTML('beforeend', siteRowHtml(document.getElementById('gtSites').children.length + 1, site));
+}
+
+function removeSiteRow(btn) {
+    btn.closest('.site-row').remove();
+    document.querySelectorAll('#gtSites .leg-num').forEach((el, i) => el.textContent = (i + 1) + '.');
+}
+
+function collectSites() {
+    return Array.from(document.querySelectorAll('#gtSites .site-row')).map(row => ({
+        name: row.querySelector('.site-name').value.trim(),
+        icao: row.querySelector('.site-icao').value.trim().toUpperCase(),
+        lat: parseFloat(row.querySelector('.site-lat').value),
+        lon: parseFloat(row.querySelector('.site-lon').value),
+        elev_ft: parseFloat(row.querySelector('.site-elev').value) || 0,
+        role: row.querySelector('.site-role').value.trim(),
+    })).filter(s => s.name && !isNaN(s.lat) && !isNaN(s.lon));
+}
+
+function gtParams() {
+    return {
+        sites: collectSites(),
+        days: parseInt(document.getElementById('gtDays').value, 10) || 2,
+        tz_offset_hours: parseInt(document.getElementById('gtTzOffset').value, 10) || 0,
+        tz_label: document.getElementById('gtTzLabel').value.trim() || 'UTC',
+    };
+}
+
+let lastGtParams = null;
+
+async function buildGroundTeam() {
+    showError('');
+    const params = gtParams();
+    if (!params.sites.length) { showError('Add at least one site with a name, lat, and lon.'); return; }
+    const repDiv = document.getElementById('groundReport');
+    repDiv.classList.add('show');
+    repDiv.innerHTML = '<div class="panel">Building Ground Team MEF from real RRFS data -- this can take up to ~30-60s on a cold model cache...</div>';
+    document.getElementById('gtActionsPanel').style.display = 'none';
+    try {
+        const r = await fetch('/CAP_WxCOP/api/mef/groundteam', {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(params)
+        });
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || 'Build failed');
+        repDiv.innerHTML = data.html;
+        lastGtParams = params;
+        document.getElementById('gtActionsPanel').style.display = 'block';
+    } catch (err) {
+        repDiv.innerHTML = '';
+        showError(err.message);
+    }
+}
+
+function downloadGtPptx() {
+    if (!lastGtParams) { showError('Build a Ground Team MEF first.'); return; }
+    const qs = new URLSearchParams({
+        sites: JSON.stringify(lastGtParams.sites), days: lastGtParams.days,
+        tz_offset_hours: lastGtParams.tz_offset_hours, tz_label: lastGtParams.tz_label,
+    });
+    window.open(`/CAP_WxCOP/api/mef/groundteam/pptx?${qs}`, '_blank');
+}
+
+async function requestGtEmail() {
+    const email = document.getElementById('gtEmailAddr').value.trim();
+    const resultEl = document.getElementById('gtEmailResult');
+    if (!lastGtParams) { showError('Build a Ground Team MEF first.'); return; }
+    if (!email) { resultEl.textContent = 'Enter an email address.'; return; }
+    resultEl.textContent = 'Sending...';
+    try {
+        const r = await fetch('/CAP_WxCOP/api/mef/groundteam/email', {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ ...lastGtParams, email })
+        });
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || 'Send failed');
+        resultEl.textContent = `Sent to ${data.to}`;
+    } catch (err) {
+        resultEl.textContent = err.message;
+    }
+}
+
+function routeLegRowHtml(n) {
+    return `<div class="route-leg-row" data-leg>
+        <span class="leg-num">${n}.</span>
+        <input type="text" class="leg-icao" placeholder="KxxX / VOR / FIX" maxlength="8">
+        <input type="number" class="leg-alt" placeholder="ft" min="0">
+        <select class="leg-altref"><option value="MSL" selected>MSL</option><option value="AGL">AGL</option></select>
+        <input type="number" class="leg-tas" placeholder="kt" min="0">
+        <input type="number" class="leg-ete" placeholder="auto" min="0">
+        <input type="number" class="leg-onstation" placeholder="min" min="0">
+        <button type="button" class="leg-remove" onclick="removeRouteLeg(this)">&times;</button>
+    </div>`;
+}
+
+function addRouteLeg() {
+    document.getElementById('routeLegs').insertAdjacentHTML('beforeend', routeLegRowHtml(document.getElementById('routeLegs').children.length + 1));
+}
+
+function removeRouteLeg(btn) {
+    btn.closest('.route-leg-row').remove();
+    document.querySelectorAll('#routeLegs .leg-num').forEach((el, i) => el.textContent = (i + 1) + '.');
+}
+
+function collectRoute() {
+    const legs = Array.from(document.querySelectorAll('#routeLegs .route-leg-row')).map(row => ({
+        icao: row.querySelector('.leg-icao').value.trim().toUpperCase(),
+        ete_min: parseInt(row.querySelector('.leg-ete').value, 10) || null,
+        onstation_min: parseInt(row.querySelector('.leg-onstation').value, 10) || 0,
+        altitude_ft: parseInt(row.querySelector('.leg-alt').value, 10) || null,
+        altitude_ref: row.querySelector('.leg-altref').value,
+        airspeed_kt: parseInt(row.querySelector('.leg-tas').value, 10) || null,
+    })).filter(l => l.icao);
+    if (!legs.length) return { route: null, error: null };
+    const returnEteEl = document.getElementById('missionReturnEte');
+    const returnTasEl = document.getElementById('missionReturnTas');
+    const returnEte = parseInt(returnEteEl.value, 10);
+    const returnTas = parseInt(returnTasEl.value, 10);
+    if (isNaN(returnEte) && isNaN(returnTas)) {
+        return { route: null, error: 'Enter either the return ETE to home (minutes) or a return TAS (to compute it) to complete the route of flight.' };
+    }
+    return { route: { legs, return_ete_min: isNaN(returnEte) ? null : returnEte,
+                       return_airspeed_kt: isNaN(returnTas) ? null : returnTas }, error: null };
+}
+
+function showError(msg) {
+    const box = document.getElementById('errorBox');
+    box.textContent = msg; box.style.display = msg ? 'block' : 'none';
+}
+
+function windowParams() {
+    return {
+        date: document.getElementById('winDate').value || '',
+        window_start: document.getElementById('winStart').value.trim() || '1300',
+        window_end: document.getElementById('winEnd').value.trim() || '2200',
+    };
+}
+
+async function buildMef() {
+    showError('');
+    if (!currentSelection) { showError('Pick a preset or MISSION first.'); return; }
+    const win = windowParams();
+    try {
+        let data;
+        if (currentSelection === 'MISSION') {
+            const primary = document.getElementById('missionPrimary').value.trim().toUpperCase();
+            const missionName = document.getElementById('missionName').value.trim();
+            const criteria = document.getElementById('missionCriteria').value;
+            if (!primary) { showError('Primary / home field (ICAO) is required for a MISSION.'); return; }
+            const { route, error } = collectRoute();
+            if (error) { showError(error); return; }
+            const routeJson = route ? JSON.stringify(route) : '';
+            const body = { primary, route, mission_name: missionName, criteria, ...win };
+            const r = await fetch('/CAP_WxCOP/api/mef/mission', {
+                method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+            });
+            data = await r.json();
+            if (!r.ok) throw new Error(data.error || 'Build failed');
+            lastParams = { _isMission: true, primary, route: routeJson, mission_name: missionName, criteria, ...win };
+        } else {
+            const qs = new URLSearchParams(win);
+            const r = await fetch(`/CAP_WxCOP/api/mef/preset/${currentSelection}?${qs}`);
+            data = await r.json();
+            if (!r.ok) throw new Error(data.error || 'Build failed');
+            lastParams = { preset: currentSelection, ...win };
+        }
+        renderResults(data);
+    } catch (err) {
+        showError(err.message);
+    }
+}
+
+function renderResults(data) {
+    const rep = document.getElementById('report');
+    rep.style.display = 'block';
+    rep.innerHTML = data.html;
+    document.getElementById('actionsPanel').style.display = 'block';
+    if (data.notes && data.notes.length) {
+        console.info('MEF notes:', data.notes);
+    }
+}
+
+function downloadPdf() {
+    if (!lastParams) { showError('Build a MEF first.'); return; }
+    const params = { ...lastParams };
+    delete params._isMission;
+    const qs = new URLSearchParams(params);
+    window.open(`/CAP_WxCOP/api/mef/pdf?${qs}`, '_blank');
+}
+
+async function requestEmail() {
+    const email = document.getElementById('emailAddr').value.trim();
+    const resultEl = document.getElementById('emailResult');
+    if (!lastParams) { showError('Build a MEF first.'); return; }
+    if (!email) { resultEl.textContent = 'Enter an email address.'; return; }
+    const body = { ...lastParams, email };
+    delete body._isMission;
+    resultEl.textContent = 'Sending...';
+    try {
+        const r = await fetch('/CAP_WxCOP/api/mef/email-request', {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+        });
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || 'Send failed');
+        resultEl.textContent = `Sent to ${data.to}`;
+    } catch (err) {
+        resultEl.textContent = err.message;
+    }
+}
+</script>
+</body>
+</html>
