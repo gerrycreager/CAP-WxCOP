@@ -28,6 +28,7 @@ import sqlite3
 import logging
 import tempfile
 import datetime
+import subprocess
 import multiprocessing
 from pathlib import Path
 from osgeo import gdal
@@ -42,6 +43,35 @@ RETAIN_HOURS = 36       # rolling window to keep -- incident documentation needs
 MAX_DAYS_BACK = 2       # how many days back to search
 TIF_CHILD_TIMEOUT = 60  # seconds -- composite's 7000x3500 grid, generous margin
 MAPCACHE_DIMS_DB = Path('/var/cache/mapcache/dims.sqlite')
+
+# ── MapCache tile prewarm ────────────────────────────────────────────────────
+# Without this, the first browser to request a brand-new frame's tiles pays
+# the full cold-render cost (mapserv subprocess spawn per metatile) -- and
+# since the UI auto-advances to "LIVE" on every new frame, that's effectively
+# every viewer, every ~2 minutes. Seed the tiles ourselves right after a new
+# frame lands so they're already warm by the time anyone looks.
+MAPCACHE_SEED_BIN    = '/usr/bin/mapcache_seed'
+MAPCACHE_CONFIG      = '/etc/mapcache.xml'
+MAPCACHE_SEED_ZOOM   = '3,6'   # covers the default CONUS view (z5) +/- one zoom step
+MAPCACHE_SEED_THREADS = '4'
+MAPCACHE_SEED_TIMEOUT = 60     # seconds -- must not block the next 2-min cycle
+# EPSG:3857 extents matching each product's mapfile EXTENT (lon/lat), converted
+# with pyproj -- mapcache_seed needs the grid's native SRS, not lon/lat.
+MAPCACHE_SEED_EXTENTS = {
+    # 'lightning' deliberately excluded: PRODUCTS has an entry and
+    # mrms_wms_api.py has a mapfile for it, but /etc/mapcache.xml has no
+    # matching <tileset> -- it's not actually wired into any page's UI
+    # (confirmed: no data-source="mrms" button references it). Seeding a
+    # tileset that doesn't exist just fails every cycle; add it back here
+    # if/when it's ever actually exposed.
+    'composite':        (-14471533.8, 2273030.9, -6679169.4, 7361866.1),
+    'azshear_low':       (-14471533.8, 2273030.9, -6679169.4, 7361866.1),
+    'mesh':              (-14471533.8, 2273030.9, -6679169.4, 7361866.1),
+    'composite_alaska':  (-19480910.9, 6446275.8, -14360214.3, 11753184.6),
+    'composite_hawaii':  (-18033757.5, 1920825.0, -17143201.6, 2692598.2),
+    'composite_carib':   (-9462156.7, 893463.8, -6679169.4, 2511525.2),
+    'composite_guam':    (15473409.2, 1006021.1, 16475284.6, 2511525.2),
+}
 
 PRODUCTS = {
     # ── CONUS products ────────────────────────────────────────────────────────
@@ -365,6 +395,35 @@ def sync_mapcache_dims(product: str, tif_files: list[Path]):
         log.warning(f'{product}: mapcache dims sync failed: {e}')
 
 
+def prewarm_mapcache(product: str, ts_str: str):
+    """
+    Seed MapCache's disk tile cache for the frame that just landed, so the
+    first real viewer doesn't pay the cold-render cost. Best-effort: logs
+    and moves on on any failure, never raises -- this must not interrupt
+    the main cache-update cycle.
+    """
+    extent = MAPCACHE_SEED_EXTENTS.get(product)
+    if extent is None:
+        return
+    try:
+        result = subprocess.run(
+            [MAPCACHE_SEED_BIN, '-c', MAPCACHE_CONFIG, '-t', product,
+             '-g', 'GoogleMapsCompatible',
+             '-e', ','.join(str(v) for v in extent),
+             '-z', MAPCACHE_SEED_ZOOM,
+             '-D', f'ts={ts_str}',
+             '-n', MAPCACHE_SEED_THREADS, '-b'],
+            capture_output=True, text=True, timeout=MAPCACHE_SEED_TIMEOUT,
+        )
+        if result.returncode != 0:
+            log.warning(f'{product}: mapcache_seed exited {result.returncode}: '
+                        f'{result.stderr.strip()[-300:]}')
+        else:
+            log.info(f'{product}: prewarmed mapcache tiles for {ts_str}')
+    except Exception as e:
+        log.warning(f'{product}: mapcache prewarm failed: {e}')
+
+
 def update_product(product: str, cfg: dict, cutoff: datetime.datetime):
     prod_dir = CACHE_DIR / product
     prod_dir.mkdir(parents=True, exist_ok=True)
@@ -409,12 +468,17 @@ def update_product(product: str, cfg: dict, cutoff: datetime.datetime):
         return
 
     latest = cached[-1]
+    latest_tif_ts = None
     for ext, cache_glob in (('grib2', prod_dir.glob(f'{product}_*.grib2')),
                              ('tif',   prod_dir.glob(f'{product}_*.tif'))):
         matching = sorted(cache_glob)
         if not matching:
             continue
         latest_ext = matching[-1]
+        if ext == 'tif':
+            m = re.search(r'(\d{8}-\d{6})\.tif$', latest_ext.name)
+            if m:
+                latest_tif_ts = m.group(1)
         current_link = CACHE_DIR / f'{product}_current.{ext}'
         tmp_link = current_link.with_suffix('.tmp_link')
         try:
@@ -443,6 +507,9 @@ def update_product(product: str, cfg: dict, cutoff: datetime.datetime):
         log.info(f'{product}: pruned {pruned} expired frames')
 
     sync_mapcache_dims(product, list(prod_dir.glob(f'{product}_*.tif')))
+
+    if tif_added and latest_tif_ts:
+        prewarm_mapcache(product, latest_tif_ts)
 
     # Report cache state
     remaining = len(list(prod_dir.glob(f'{product}_*.grib2')))
