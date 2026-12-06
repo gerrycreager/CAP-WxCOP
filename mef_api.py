@@ -32,6 +32,7 @@ import io
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -39,12 +40,18 @@ from datetime import datetime, timezone
 from flask import Blueprint, jsonify, request, render_template, send_file
 
 sys.path.insert(0, '/var/www/cap_winds_app')
+from auth import login_required_json
 from scripts.mef_clusters import PRESETS, get_preset, preset_list
 from scripts import mef_engine
 from scripts import ground_team_mef
 
 log = logging.getLogger(__name__)
 mef_api = Blueprint('mef_api', __name__)
+
+# Deliberately rejects a leading '-' (msmtp would parse it as a CLI flag,
+# e.g. "--host=attacker.example.com@x") as well as anything with no real
+# local-part/domain shape -- '@' in to_email was not enough on its own.
+EMAIL_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$')
 
 # Separate, www-data-readable msmtp config -- deliberately NOT /etc/msmtprc,
 # whose ACL excludes www-data on purpose (only gerry/ldm can read it; see
@@ -203,6 +210,7 @@ def api_pdf():
 
 # ── On-demand email request (single send; recurring sequence not yet built) ──
 @mef_api.route('/api/mef/email-request', methods=['POST'])
+@login_required_json
 def api_email_request():
     """Sends ONE snapshot immediately to the requested address. Gerry asked
     for an on-demand *sequence* (cadence/count) -- that needs a small
@@ -212,7 +220,7 @@ def api_email_request():
     try:
         body = request.get_json(force=True)
         to_email = (body.get('email') or '').strip()
-        if not to_email or '@' not in to_email:
+        if not EMAIL_RE.match(to_email):
             return jsonify({'error': 'A valid email address is required'}), 400
 
         rep = _generate_from_request(body)
@@ -241,7 +249,7 @@ def api_email_request():
                                       '(www-data-readable, separate from the restricted '
                                       '/etc/msmtprc)'}), 503
 
-        p = subprocess.run(['msmtp', '-C', MSMTP_CONFIG, '-a', MSMTP_ACCOUNT, to_email],
+        p = subprocess.run(['msmtp', '-C', MSMTP_CONFIG, '-a', MSMTP_ACCOUNT, '--', to_email],
                             input=msg.as_string(), capture_output=True, text=True)
         if p.returncode != 0:
             log.error('MEF email send failed: %s', p.stderr)
@@ -349,6 +357,7 @@ def api_groundteam_pptx():
 
 
 @mef_api.route('/api/mef/groundteam/email', methods=['POST'])
+@login_required_json
 def api_groundteam_email():
     """Sends the PPTX briefing package (not the PDF path above -- Gerry's
     original ask was specifically a PPTX for group briefings / the ground
@@ -356,7 +365,7 @@ def api_groundteam_email():
     try:
         body = request.get_json(force=True)
         to_email = (body.get('email') or '').strip()
-        if not to_email or '@' not in to_email:
+        if not EMAIL_RE.match(to_email):
             return jsonify({'error': 'A valid email address is required'}), 400
 
         sites = _groundteam_sites_from_request(body)
@@ -392,7 +401,7 @@ def api_groundteam_email():
         if not os.path.exists(MSMTP_CONFIG):
             return jsonify({'error': f'{MSMTP_CONFIG} not found'}), 503
 
-        p = subprocess.run(['msmtp', '-C', MSMTP_CONFIG, '-a', MSMTP_ACCOUNT, to_email],
+        p = subprocess.run(['msmtp', '-C', MSMTP_CONFIG, '-a', MSMTP_ACCOUNT, '--', to_email],
                             input=msg.as_string(), capture_output=True, text=True)
         if p.returncode != 0:
             log.error('Ground Team MEF email send failed: %s', p.stderr)
