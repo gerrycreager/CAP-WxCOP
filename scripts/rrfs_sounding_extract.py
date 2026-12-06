@@ -71,27 +71,65 @@ WANTED_VARS = {'HGT', 'TMP', 'DPT', 'UGRD', 'VGRD'}
 MIN_MB, MAX_MB = 100, 1000
 
 
-def _latest_available_rrfs_cycle(now=None, fhr=0):
-    """Mirrors soundings_api.py's _latest_available_hrrr_cycle() -- RRFS
-    posts hourly like HRRR, same ~1-1.5hr posting lag assumption applies.
-    RRFS extends past F18 only on the four synoptic cycles (00/06/12/18Z),
-    same as HRRR, but out to F84 (not HRRR's F48) -- pick the most recent
-    synoptic cycle old enough to have that hour posted when the caller
-    wants an extended-range hour."""
+def _cycle_has_prslev(date, cycle, fhr):
+    """Cheap readiness probe: does this cycle's requested prslev .idx exist?
+    Same technique as rrfs_wind_fetch.py's _cycle_has_f000()."""
+    url = f'{SOURCE_BASE}/rrfs.{date}/{cycle}/rrfs.t{cycle}z.prslev.3km.f{fhr:03d}.conus.grib2.idx'
+    try:
+        r = requests.head(url, timeout=10)
+        if r.status_code == 404:
+            r = requests.get(url, timeout=10, stream=True)  # NOMADS's HEAD isn't always reliable for .idx
+            r.close()
+        return r.status_code == 200
+    except requests.RequestException:
+        return False
+
+
+def _latest_available_rrfs_cycle(now=None, fhr=0, max_lookback_hours=12):
+    """Mirrors soundings_api.py's _latest_available_hrrr_cycle(), but --
+    UPDATED 2026-12-05 -- actually probes NOMADS instead of guessing from a
+    fixed lag margin. Live check that day found prslev is NOT posted every
+    hourly cycle the way 2dfld is: of cycles 00-05z, only 00z and 03z had a
+    conus prslev f000 file; 01z/02z/04z/05z 404'd even though those cycles
+    had clearly run (their other products were posting fine). A fixed
+    "now minus 2h" guess landed on a dead cycle and reported RRFS as
+    unavailable even though a perfectly good cycle existed 2-3h earlier.
+    Steps backward hour-by-hour checking real NOMADS availability, same
+    pattern as rrfs_wind_fetch.py's find_ready_cycle() (which solved this
+    exact problem for 2dfld back in September). Returns (None, None) if
+    nothing in the lookback window is ready -- callers must treat that as
+    a real "not available" case, not fall through with cycle=None."""
     now = now or datetime.now(timezone.utc)
     lag = timedelta(hours=2)
-    if fhr <= 18:
-        cycle_dt = (now - lag).replace(minute=0, second=0, microsecond=0)
-        return cycle_dt.strftime('%Y%m%d'), cycle_dt.strftime('%H')
 
+    if fhr <= 18:
+        cursor = (now - lag).replace(minute=0, second=0, microsecond=0)
+        oldest = now - timedelta(hours=max_lookback_hours)
+        while cursor >= oldest:
+            date, cyc = cursor.strftime('%Y%m%d'), cursor.strftime('%H')
+            if _cycle_has_prslev(date, cyc, fhr):
+                return date, cyc
+            log.warning(f'RRFS prslev {date} {cyc}z f{fhr:02d} not ready, trying previous hour')
+            cursor -= timedelta(hours=1)
+        return None, None
+
+    # fhr > 18: only the four synoptic cycles extend that far, so step
+    # backward in 6h synoptic increments instead of hourly.
     candidate = now - lag
     synoptic_hours = [0, 6, 12, 18]
     eligible = [h for h in synoptic_hours if h <= candidate.hour]
     if eligible:
-        cycle_dt = candidate.replace(hour=max(eligible), minute=0, second=0, microsecond=0)
+        cursor = candidate.replace(hour=max(eligible), minute=0, second=0, microsecond=0)
     else:
-        cycle_dt = (candidate - timedelta(days=1)).replace(hour=18, minute=0, second=0, microsecond=0)
-    return cycle_dt.strftime('%Y%m%d'), cycle_dt.strftime('%H')
+        cursor = (candidate - timedelta(days=1)).replace(hour=18, minute=0, second=0, microsecond=0)
+    oldest = now - timedelta(hours=max_lookback_hours + 18)
+    while cursor >= oldest:
+        date, cyc = cursor.strftime('%Y%m%d'), cursor.strftime('%H')
+        if _cycle_has_prslev(date, cyc, fhr):
+            return date, cyc
+        log.warning(f'RRFS prslev {date} {cyc}z f{fhr:02d} not ready, trying previous synoptic cycle')
+        cursor -= timedelta(hours=6)
+    return None, None
 
 
 _fetch_locks = {}

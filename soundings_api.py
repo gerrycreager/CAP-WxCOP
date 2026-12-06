@@ -303,6 +303,11 @@ def _parse_forecast_params(args):
             date, cycle = _latest_available_hrrr_cycle(fhr=fhr)
         else:
             date, cycle = _latest_available_rrfs_cycle(fhr=fhr)
+        if not date or not cycle:
+            model = 'HRRR' if source == 'hrrr' else 'RRFS'
+            product = 'wrfprs' if source == 'hrrr' else 'prslev'
+            return (None, None, None, None, None, None,
+                    f'No {model} {product} cycle with f{fhr:02d} found in the recent lookback window')
     return lat, lon, date, cycle, fhr, source, None
 
 
