@@ -240,9 +240,9 @@ def prune_cache(now=None):
         try:
             if datetime.fromtimestamp(f.stat().st_mtime, tz=timezone.utc) < cutoff:
                 f.unlink()
-                # extract_profile() now persists a cfgrib .idx alongside
-                # the grib it indexes -- drop it too or it orphans forever.
-                Path(str(f) + '.idx').unlink(missing_ok=True)
+                # extract_profile()/prime_index() persist a cfgrib .idx
+                # alongside the grib -- drop it too or it orphans forever.
+                Path(_indexpath_for(f)).unlink(missing_ok=True)
         except OSError:
             pass
 
@@ -251,6 +251,31 @@ def _nearest_index(lats, lons, target_lat, target_lon):
     import numpy as np
     dist2 = (lats - target_lat) ** 2 + (lons - target_lon) ** 2
     return np.unravel_index(np.argmin(dist2), dist2.shape)
+
+
+def _indexpath_for(grib_path):
+    return str(grib_path) + '.idx'
+
+
+def prime_index(grib_path):
+    """Builds and persists extract_profile()'s cfgrib .idx sidecar without
+    paying its full value-decode cost -- meant to be called by
+    prime_rrfs_cache.py right after fetch_and_cache() so the FIRST real
+    user request against a freshly-primed cycle also gets the warm-index
+    path, not just the second one. Measured 2026-12-06: building just the
+    index (no .values access) took ~10.6s on a 278MB prslev file, vs
+    ~30-45s for a full point decode -- a lot cheaper to spend in the
+    hourly cron than on a user's first click. Safe to call even if
+    extract_profile() races it on a real request: cfgrib's atomic
+    exclusive-create index write means whichever gets there first wins,
+    the other just reads the result (see extract_profile()'s comment)."""
+    import cfgrib
+    datasets = cfgrib.open_datasets(str(grib_path), backend_kwargs={'indexpath': _indexpath_for(grib_path)})
+    for ds in datasets:
+        try:
+            ds.close()
+        except Exception:
+            pass
 
 
 def extract_profile(grib_path, lat, lon):
@@ -274,8 +299,9 @@ def extract_profile(grib_path, lat, lon):
     # (see FileIndex.from_indexpath_or_filestream) and falls back to a
     # fresh in-memory build if two requests race to create it, so this is
     # safe under concurrent decodes of a freshly-cached file. Verified
-    # output is byte-identical to the indexpath='' path.
-    indexpath = str(grib_path) + '.idx'
+    # output is byte-identical to the indexpath='' path. prime_index()
+    # above builds this same sidecar proactively from the priming cron.
+    indexpath = _indexpath_for(grib_path)
     datasets = cfgrib.open_datasets(str(grib_path), backend_kwargs={'indexpath': indexpath})
     try:
         by_level = {}

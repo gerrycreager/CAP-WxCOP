@@ -139,6 +139,16 @@ def main():
                 log.warning('prslev %s %sz f000 fetch returned None', sdate, scyc)
             else:
                 log.info('Primed prslev %s %sz f000 -> %s', sdate, scyc, path)
+                # Also pre-build extract_profile()'s cfgrib index now, in
+                # the cron, instead of leaving it for whichever real user
+                # clicks first -- see rrfs_sounding_extract.py's
+                # prime_index() docstring (2026-12-06): ~10.6s here vs.
+                # paying it inline on top of a user's first decode.
+                try:
+                    rse.prime_index(path)
+                    log.info('Primed cfgrib index for %s', path)
+                except Exception as e:
+                    log.warning('cfgrib index priming for %s failed: %s', path, e)
         except Exception as e:
             log.warning('prslev %s %sz f000 fetch failed: %s', sdate, scyc, e)
 
