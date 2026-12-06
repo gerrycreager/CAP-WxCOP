@@ -37,6 +37,16 @@ Run as www-data, hourly:
   15 * * * * /var/www/cap_winds_app/venv/bin/python3 \
     /var/www/cap_winds_app/scripts/prime_rrfs_cache.py \
     >> /var/log/rrfs_cache_prime.log 2>&1
+
+UPDATED 2026-12-06: also primes Soundings' prslev product (F000 only --
+see the comment at the call site for why just F000). Also found and fixed
+the reason this cron had been accomplishing nothing for live requests
+since it was written: rrfs_wind_fetch.py's (and rrfs_sounding_extract.py's)
+CACHE_DIR lived under /tmp, but apache2.service runs with PrivateTmp=yes
+while cron.service does not -- the cron and the live Flask app were
+writing/reading two different physical directories under the identical
+literal path the whole time. Moved both to /var/cache/wxcop/, outside
+either service's tmp namespacing.
 """
 import fcntl
 import logging
@@ -46,6 +56,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, '/var/www/cap_winds_app')
 from scripts import rrfs_model_taf as rmt
 from scripts import rrfs_wind_fetch as rwf
+from scripts import rrfs_sounding_extract as rse
 
 LOCKFILE = '/tmp/prime_rrfs_cache.lock'
 AREA_MEF_MAX_FHOUR = 30
@@ -107,6 +118,29 @@ def main():
               date, cyc)
     if failed:
         log.info('Failed hours (will retry next run): %s', failed)
+
+    # Soundings' prslev product doesn't post every cycle the way 2dfld does
+    # (confirmed 2026-12-05 -- see rrfs_sounding_extract.py's
+    # _latest_available_rrfs_cycle() docstring), so it needs its own cycle
+    # resolution rather than reusing date/cyc above. Only F000 is primed --
+    # each prslev subset is ~280MB (vs 2dfld's ~17MB) and F00 ("now") is
+    # overwhelmingly the common case on the Soundings page (it's the
+    # default-selected forecast hour); priming the full fhrSelect range
+    # would mean ~15x that NOMADS transfer every run for hours that are
+    # rarely requested.
+    sdate, scyc = rse._latest_available_rrfs_cycle(fhr=0)
+    if sdate is None:
+        log.warning('No ready RRFS prslev cycle found, nothing to prime for soundings.')
+    else:
+        log.info('Priming RRFS prslev %s %sz F000 for soundings', sdate, scyc)
+        try:
+            path = rse.fetch_and_cache(sdate, scyc, 0)
+            if path is None:
+                log.warning('prslev %s %sz f000 fetch returned None', sdate, scyc)
+            else:
+                log.info('Primed prslev %s %sz f000 -> %s', sdate, scyc, path)
+        except Exception as e:
+            log.warning('prslev %s %sz f000 fetch failed: %s', sdate, scyc, e)
 
 
 if __name__ == '__main__':

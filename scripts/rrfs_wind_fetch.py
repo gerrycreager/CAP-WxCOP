@@ -51,7 +51,19 @@ log = logging.getLogger('rrfs_wind_fetch')
 # RRFS/REFS is fully operational (see rrfs_sounding_extract.py's docstring
 # for the confirmation); moved to `prod`, same file naming.
 SOURCE_BASE = 'https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/prod'
-CACHE_DIR = Path('/tmp/rrfs_wind_cache')
+# NOT /tmp: confirmed 2026-12-06 that apache2.service runs with
+# PrivateTmp=yes (its own bind-mounted /tmp, invisible outside the unit)
+# while cron.service (prime_rrfs_cache.py's www-data cron) has
+# PrivateTmp=no -- the cron and the live Flask app (model_taf_api.py,
+# mission_taf_api.py, wind_particles_api.py) were writing/reading two
+# completely different physical directories under the identical literal
+# path '/tmp/rrfs_wind_cache' the whole time. The priming cron has been
+# running successfully and logging "Cached ..." every hour since
+# 2026-09-23 while every real web request still paid full NOMADS cost --
+# confirmed live: the cron's tree had today's 21z cycle, the wsgi
+# process's tree was still stuck on 18z from two days earlier. /var/cache
+# is outside both services' tmp namespacing, so this is shared for real.
+CACHE_DIR = Path('/var/cache/wxcop/rrfs_wind_cache')
 CACHE_RETENTION_HOURS = 6
 
 _fetch_locks = {}

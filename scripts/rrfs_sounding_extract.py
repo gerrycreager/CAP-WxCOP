@@ -64,7 +64,12 @@ log = logging.getLogger('rrfs_sounding_extract')
 
 # The one line to change once an S3/NODD bucket exists -- see module docstring.
 SOURCE_BASE = 'https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/prod'
-CACHE_DIR = Path('/tmp/rrfs_soundings')
+# NOT /tmp -- see rrfs_wind_fetch.py's CACHE_DIR comment: apache2.service's
+# PrivateTmp=yes means a cron-run priming script and the live Flask app
+# see two different directories under the same literal '/tmp/...' path.
+# /var/cache is outside that namespacing, shared for real between
+# prime_rrfs_cache.py (cron) and soundings_api.py (wsgi).
+CACHE_DIR = Path('/var/cache/wxcop/rrfs_soundings')
 CACHE_RETENTION_HOURS = 48
 
 WANTED_VARS = {'HGT', 'TMP', 'DPT', 'UGRD', 'VGRD'}
