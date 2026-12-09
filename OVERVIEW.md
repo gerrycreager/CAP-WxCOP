@@ -30,10 +30,22 @@ websites mid-briefing.
   maps, smoke forecasts, on-demand soundings, and a VFR/IFR stoplight
   indicator wired to CAP's actual release-authority thresholds (FRO / SFRO /
   CAP-DO tiers).
-- **Mission-specific products**: a TAF generation tool mission staff use
-  directly (feeds Mission Essential Forecast documents), and an automated
-  MEF pipeline (fetch → timeline → PDF → email) for missions that want one
-  on a schedule rather than built by hand each time.
+- **Mission-specific products**: a full MEF (Mission Essential Forecast)
+  builder, including a Ground Team Activities element that forecasts a
+  whole deployment chain (ICP → marshalling area → search area) from live
+  RRFS data with HTML and PPTX briefing output, a TAF generation tool
+  mission staff use directly, and an automated MEF pipeline (fetch →
+  timeline → PDF → email) for missions that want one on a schedule rather
+  than built by hand each time.
+- **Soundings, forecast and observed**: on-demand HRRR/RRFS skew-Ts for any
+  point out to F48, plus real observed BUFR soundings decoded live from the
+  NOAAPort feed, with a map picker for any currently-reporting station.
+- **Class Airspace, Obstructions, and a zoom-tiered aviation chart mode**:
+  the NASR layer now also covers Class B/C/D/E airspace and FAA Digital
+  Obstacle File obstructions, and a combined "Aviation Chart" basemap that
+  shows the vector layer below zoom 12 and automatically crosses over to
+  the real sectional raster above it, where the vector data's own detail
+  tops out.
 
 ## Who uses it, and how it fits together
 
