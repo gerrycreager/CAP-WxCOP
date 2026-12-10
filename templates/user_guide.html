@@ -126,7 +126,7 @@ dl.controls dd{margin:0; color:var(--fg); font-size:13.5px; max-width:620px;}
       <div class="toc-group-label">Flight Planning</div>
       <a href="#ewmc">Enhanced Weather Map</a>
       <a href="#foi">Flight Ops Impacts</a>
-      <a href="#mef">Mission TAF / MEF Delivery</a>
+      <a href="#mef">MEF Builder</a>
     </div>
     <div class="toc-group">
       <div class="toc-group-label">Cadet Safety</div>
@@ -283,16 +283,41 @@ dl.controls dd{margin:0; color:var(--fg); font-size:13.5px; max-width:620px;}
     </section>
 
     <section class="page-card" id="mef">
-      <h2>Mission TAF / MEF Delivery</h2>
-      <p class="purpose">This one isn't a page you browse to — it's how a Mission Execution Forecast (MEF) actually gets to you, and it's worth knowing how the pieces fit together.</p>
-      <dl class="controls">
-        <dt>Automated MEF delivery</dt>
-        <dd>For the missions it's set up for, a scheduled job pulls the freshest model data ahead of the launch window, builds the full MEF packet — route legs and timeline, winds aloft by leg, a surface-conditions table, go/no-go notes, and caveats — as a PDF, and emails it to the mission's distribution list. There's nothing to log into; just check your inbox before the stated deadline.</dd>
-        <dt>The model-TAF feed behind the laptop MEF tool</dt>
-        <dd>A backend data service, with no page and no login, that Gerry's laptop-side MEF tool calls directly to pull model-derived TAF text for any station. It's deliberately not something you browse to.</dd>
-        <dt>Looking at the raw text yourself</dt>
-        <dd>If you ever need to sanity-check what the laptop tool pulled, the fixed-cluster feed prints plain TAF-formatted text at a bare URL. It isn't linked from anywhere in WxCOP by design — ask Gerry for the current address if you need it.</dd>
-      </dl>
+      <h2>MEF Builder <span class="badge-new">NEW</span> <span class="route">/mef</span></h2>
+      <p class="purpose">Builds a Mission Execution Forecast packet on demand, in-browser — route legs and timeline, winds aloft by leg, a surface-conditions table, CAPR 70-10 go/no-go stoplight, and caveats. Deterministic TAF/METAR-text parsing against a CAPR 70-10 criteria profile; no model grid feeds the release logic directly.</p>
+
+      <div class="subgroup">
+        <div class="subgroup-label">Preset / Mission picker</div>
+        <dl class="controls">
+          <dt>RPP — KBAK / RPP — KDTO / NESA — MAS</dt>
+          <dd>Fixed training-cluster presets (primary field + its satellite/practice fields pre-loaded). Pick one, set a date/window, and build.</dd>
+          <dt>MISSION (real-world)</dt>
+          <dd>A fully independent manual entry form for an actual mission — no AvTrack dependency. Enter a mission name, primary/home field (ICAO), a criteria profile (<b>Corporate</b>, IFR-capable release tiers, vs <b>AFAM</b>, a VFR-only gate with a flat 15kt crosswind cap), and an ordered route of flight (each leg's waypoint can be an airport, NAVAID, or fix/intersection ID, with altitude, TAS, and ETE — ETE is optional and computed from great-circle distance and TAS if left blank; AGL altitude is only known where the waypoint has a published elevation, so fixes/intersections have no terrain data yet). Return ETE/TAS to home are separate fields at the bottom.</dd>
+          <dt>GROUND TEAM (multi-site)</dt>
+          <dd>A deployment-chain outlook for ground team activities — add sites in deployment order (e.g. ICP → marshalling area → search area), each with a name, optional ICAO, lat/lon, elevation, and role. Pick an outlook length (1–3 days; 3 days is RRFS's max coverage) and a local time-zone offset/label. Builds a real on-demand RRFS forecast per site in 6-hour blocks — the first build after a model-cycle rollover can take 30–60s while RRFS grids are fetched. PM2.5 and lightning proximity are current observations held flat across the window; there's no forecast source for either yet.</dd>
+        </dl>
+      </div>
+
+      <div class="subgroup">
+        <div class="subgroup-label">Output</div>
+        <dl class="controls">
+          <dt>Download PDF</dt><dd>Available for presets and MISSION builds — the same report you see on-page, as a PDF.</dd>
+          <dt>Email on-demand snapshot</dt>
+          <dd>Sends one copy of the current MEF to an address immediately (requires login). Gerry's original ask was a recurring emailed sequence at a chosen cadence — that part isn't built yet; every request sends once, now, regardless of what cadence you enter.</dd>
+          <dt>Ground Team PPTX + email</dt>
+          <dd>GROUND TEAM builds also offer a PowerPoint briefing package (for handing to the ground team leader) via download or email (requires login) — distinct from the PDF path above.</dd>
+        </dl>
+      </div>
+
+      <div class="subgroup">
+        <div class="subgroup-label">Automated delivery (separate from this page)</div>
+        <dl class="controls">
+          <dt>Automated MEF delivery</dt>
+          <dd>For the missions it's set up for, a scheduled job independently pulls the freshest model data ahead of the launch window and emails the full MEF packet to the mission's distribution list. There's nothing to log into for this path; just check your inbox before the stated deadline.</dd>
+          <dt>The model-TAF feed behind the laptop MEF tool</dt>
+          <dd>A backend data service, with no page and no login, that Gerry's laptop-side MEF tool calls directly to pull model-derived TAF text for any station. It's deliberately not something you browse to.</dd>
+        </dl>
+      </div>
     </section>
 
     <!-- ============ CADET SAFETY ============ -->
