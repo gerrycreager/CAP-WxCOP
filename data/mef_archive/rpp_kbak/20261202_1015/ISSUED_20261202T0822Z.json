@@ -1,0 +1,106 @@
+{
+ "issued": "2026-12-02T08:22:21.338183+00:00",
+ "mission": "rpp_kbak",
+ "window_start": "2026-12-02T10:15:00+00:00",
+ "window_end": "2026-12-02T22:00:00+00:00",
+ "product_type": "RELEASE UPDATE",
+ "overall": "GREEN",
+ "hourly": [
+  {
+   "hour": "2026-12-02T10:00:00+00:00",
+   "status": "UNKNOWN",
+   "drivers": [],
+   "watch": [],
+   "pa": 446,
+   "da": -1008
+  },
+  {
+   "hour": "2026-12-02T11:00:00+00:00",
+   "status": "UNKNOWN",
+   "drivers": [],
+   "watch": [],
+   "pa": 446,
+   "da": -1008
+  },
+  {
+   "hour": "2026-12-02T12:00:00+00:00",
+   "status": "UNKNOWN",
+   "drivers": [],
+   "watch": [],
+   "pa": 446,
+   "da": -1008
+  },
+  {
+   "hour": "2026-12-02T13:00:00+00:00",
+   "status": "UNKNOWN",
+   "drivers": [],
+   "watch": [],
+   "pa": 446,
+   "da": -1008
+  },
+  {
+   "hour": "2026-12-02T14:00:00+00:00",
+   "status": "GREEN",
+   "drivers": [],
+   "watch": [],
+   "pa": 446,
+   "da": -1008
+  },
+  {
+   "hour": "2026-12-02T15:00:00+00:00",
+   "status": "GREEN",
+   "drivers": [],
+   "watch": [],
+   "pa": 446,
+   "da": -1008
+  },
+  {
+   "hour": "2026-12-02T16:00:00+00:00",
+   "status": "GREEN",
+   "drivers": [],
+   "watch": [],
+   "pa": 446,
+   "da": -1008
+  },
+  {
+   "hour": "2026-12-02T17:00:00+00:00",
+   "status": "GREEN",
+   "drivers": [],
+   "watch": [],
+   "pa": 446,
+   "da": -1008
+  },
+  {
+   "hour": "2026-12-02T18:00:00+00:00",
+   "status": "GREEN",
+   "drivers": [],
+   "watch": [],
+   "pa": 446,
+   "da": -1008
+  },
+  {
+   "hour": "2026-12-02T19:00:00+00:00",
+   "status": "GREEN",
+   "drivers": [],
+   "watch": [],
+   "pa": 446,
+   "da": -1008
+  },
+  {
+   "hour": "2026-12-02T20:00:00+00:00",
+   "status": "GREEN",
+   "drivers": [],
+   "watch": [],
+   "pa": 446,
+   "da": -1008
+  },
+  {
+   "hour": "2026-12-02T21:00:00+00:00",
+   "status": "GREEN",
+   "drivers": [],
+   "watch": [],
+   "pa": 446,
+   "da": -1008
+  }
+ ]
+}

@@ -168,7 +168,9 @@
         <div style="font-size:10px;color:#888;margin-bottom:3px;">MRMS — loop (default)</div>
         <div class="radar-btns">
             <div class="radar-btn active" data-product="composite" data-source="mrms" title="Radar Composite Reflectivity">CMP</div>
-            <div class="radar-btn" data-product="mesh"        data-source="mrms" title="MESH Instantaneous Hail">MESH</div>
+            <!-- MESH button hidden 2026-11-25: render paused on data1 (CPU-bound, see
+                 pqact_mrms_conus.conf) until r815-offload or more cores land. Restore
+                 this button when the PIPE render line is re-enabled. -->
         </div>
         <div style="font-size:10px;color:#888;margin-top:6px;margin-bottom:3px;">Single-Site Decode — nearest WSR-88D, live</div>
         <div class="radar-btns">
@@ -714,8 +716,17 @@
     function mrmsMakeTileLayer(ts) {
         var eff = getEffectiveProduct();
         var url = mapcacheTileUrl(eff, ts);
+        // composite/CONUS only renders up to z8 server-side as of 2026-11-28
+        // (data1 couldn't keep up at z9/z10 -- see mrms_tile_renderer.py's
+        // PRODUCTS['composite']['max_zoom_conus']). maxNativeZoom makes
+        // Leaflet upscale the z8 tile instead of requesting a nonexistent
+        // z9/z10 one. The MESH button is currently hidden (see the HTML
+        // comment where it was removed) so 'composite' is the only product
+        // this layer serves right now -- if MESH comes back, this needs to
+        // be conditional on eff, since MESH/lightning/azshear still render
+        // natively to z10.
         return L.tileLayer(url, {
-            opacity:0, zIndex:400,
+            opacity:0, zIndex:400, maxNativeZoom:8,
             attribution:'MRMS &copy; NOAA/CIMSS',
             errorTileUrl:'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
         });
@@ -1046,7 +1057,7 @@
             street:    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap', maxZoom: 18 }),
             sectional: L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/Specialty/World_Navigation_Charts/MapServer/tile/{z}/{y}/{x}', { attribution: 'VFR Sectional &copy; FAA/Esri', maxZoom: 12, minZoom: 5 }),
             satellite: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { attribution: '&copy; Esri', maxZoom: 18 }),
-            dark:      L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { attribution: '&copy; OSM/CARTO', subdomains: 'abcd', maxZoom: 18 }),
+            dark:      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', { attribution: '&copy; Esri', maxZoom: 16 }),
             topo:      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', { attribution: '&copy; Esri', maxZoom: 18 })
         };
         baseLayers.street.addTo(map);

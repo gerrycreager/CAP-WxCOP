@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CAP WxCOP — Ground Team Activities MEF (Concept Sample)</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: Arial, sans-serif; background: #1a1a2e; color: #e0e0e0; padding: 0 0 40px; }
+  #banner {
+    background: #442200; color: #ffcc66; border-bottom: 3px solid #c47a00;
+    padding: 10px 20px; font-size: 0.85rem; font-weight: 700; text-align: center;
+    letter-spacing: 0.03em;
+  }
+  #banner span { font-weight: 400; color: #e0c090; }
+  #header {
+    background: #0f3460; padding: 14px 20px; border-bottom: 2px solid #c47a00;
+  }
+  #header h1 { font-size: 1.3rem; color: #fff; letter-spacing: 0.04em; }
+  #header .sub { font-size: 0.8rem; color: #aac; margin-top: 4px; }
+  #siteinfo {
+    background: #16213e; margin: 16px 20px; padding: 12px 16px; border-radius: 6px;
+    border: 1px solid #0f3460; font-size: 0.85rem; display: grid;
+    grid-template-columns: repeat(4, 1fr); gap: 8px 20px;
+  }
+  #siteinfo .label { color: #8af; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; }
+  #siteinfo .desc { grid-column: 1 / -1; color: #ccd; }
+  #tablewrap { margin: 16px 20px; overflow-x: auto; border: 1px solid #0f3460; border-radius: 6px; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.78rem; min-width: 1400px; }
+  th, td { border: 1px solid #22335a; padding: 5px 7px; text-align: center; white-space: nowrap; }
+  th.rowlabel, td.rowlabel { text-align: left; background: #0f3460; color: #cde; position: sticky; left: 0; min-width: 110px; font-weight: 700; }
+  th.daymark { background: #0f3460; color: #fff; font-size: 0.85rem; padding: 8px; }
+  th.blk { background: #142a4e; color: #9ab; font-weight: 400; }
+  th.blk.zulu { background: #0e1f3a; color: #678; font-size: 0.7rem; }
+  tr:nth-child(even) td:not(.stoplight) { background: #1c2847; }
+  td.sunrow { background: #1a2a4a; color: #fc8; font-size: 0.72rem; }
+  .muted { color: #789; font-size: 0.7rem; }
+  td.stoplight { font-weight: 700; line-height: 1.3; }
+  .drv { display: inline-block; background: rgba(0,0,0,0.25); border-radius: 3px; padding: 0 3px; margin: 1px; font-size: 0.68rem; font-weight: 700; }
+  #legend {
+    margin: 10px 20px 0; padding: 10px 16px; background: #16213e; border-radius: 6px;
+    border: 1px solid #0f3460; font-size: 0.75rem; color: #aac; display: flex; flex-wrap: wrap; gap: 14px;
+  }
+  .legend-item b { color: #fc6; margin-right: 4px; }
+  #footnote { margin: 14px 20px 0; font-size: 0.72rem; color: #678; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div id="banner">⚠ SAMPLE / MOCKUP — representative Dec 2026 data for layout review only, not a live product
+  <span>&mdash; every stoplight color, WBGT/wind-chill value, and DA/PA shown is computed by WxCOP's real production threshold functions (cadet_wx_api.py / CAPR 60-2 / DAFMAN 91-203); only the day-level temp/wind/precip inputs are hand-picked, not fetched from a model.</span>
+</div>
+<div id="header">
+  <h1>CAP GROUND TEAM ACTIVITIES MEF — CONCEPT SAMPLE</h1>
+  <div class="sub">Single-site 5-day outlook, adapted from AF Weather's JTF Southern Border 5-day activity-outlook format, driven by WxCOP's Cadet Weather Impact constraints</div>
+</div>
+<div id="siteinfo">
+  <div><div class="label">Site</div>Hawk Mountain Ranger School</div>
+  <div><div class="label">Unit</div>PA-001</div>
+  <div><div class="label">Type</div>ground</div>
+  <div><div class="label">Elevation</div>1100 ft MSL</div>
+  <div class="desc"><span class="label">About</span><br>Col. Phillip Neuweiler Memorial Training Center, Kempton PA -- CAP Ranger SAR ground-team training facility, Blue Mountain Ridge, Berks County<br>Coordinates: 40.6257, -75.9395 &bull; Local time EST (UTC-5)</div>
+</div>
+<div id="tablewrap">
+<table>
+<tr><th class="rowlabel">&nbsp;</th><th colspan="4" class="daymark">Thu 03 Dec</th><th colspan="4" class="daymark">Fri 04 Dec</th><th colspan="4" class="daymark">Sat 05 Dec</th><th colspan="4" class="daymark">Sun 06 Dec</th><th colspan="4" class="daymark">Mon 07 Dec</th></tr>
+<tr><th class="rowlabel">Block (local)</th><th class="blk">00-06</th><th class="blk">06-12</th><th class="blk">12-18</th><th class="blk">18-24</th><th class="blk">00-06</th><th class="blk">06-12</th><th class="blk">12-18</th><th class="blk">18-24</th><th class="blk">00-06</th><th class="blk">06-12</th><th class="blk">12-18</th><th class="blk">18-24</th><th class="blk">00-06</th><th class="blk">06-12</th><th class="blk">12-18</th><th class="blk">18-24</th><th class="blk">00-06</th><th class="blk">06-12</th><th class="blk">12-18</th><th class="blk">18-24</th></tr>
+<tr><th class="rowlabel">Block (Zulu)</th><th class="blk zulu">05Z</th><th class="blk zulu">11Z</th><th class="blk zulu">17Z</th><th class="blk zulu">23Z</th><th class="blk zulu">05Z</th><th class="blk zulu">11Z</th><th class="blk zulu">17Z</th><th class="blk zulu">23Z</th><th class="blk zulu">05Z</th><th class="blk zulu">11Z</th><th class="blk zulu">17Z</th><th class="blk zulu">23Z</th><th class="blk zulu">05Z</th><th class="blk zulu">11Z</th><th class="blk zulu">17Z</th><th class="blk zulu">23Z</th><th class="blk zulu">05Z</th><th class="blk zulu">11Z</th><th class="blk zulu">17Z</th><th class="blk zulu">23Z</th></tr>
+<tr><th class="rowlabel">Sun / Twilight (local)</th><td colspan="4" class="sunrow">Dawn 06:39 &bull; Rise 07:09 &bull; Set 16:37 &bull; Dusk 17:08</td><td colspan="4" class="sunrow">Dawn 06:40 &bull; Rise 07:10 &bull; Set 16:37 &bull; Dusk 17:07</td><td colspan="4" class="sunrow">Dawn 06:41 &bull; Rise 07:11 &bull; Set 16:37 &bull; Dusk 17:07</td><td colspan="4" class="sunrow">Dawn 06:42 &bull; Rise 07:12 &bull; Set 16:37 &bull; Dusk 17:07</td><td colspan="4" class="sunrow">Dawn 06:43 &bull; Rise 07:13 &bull; Set 16:37 &bull; Dusk 17:07</td></tr>
+<tr><th class="rowlabel">Conditions</th><td>Clear</td><td>Clear</td><td>Clear</td><td>Clear</td><td>Mostly cloudy</td><td>Mostly cloudy</td><td>Mostly cloudy</td><td>Mostly cloudy</td><td>Rain</td><td>Rain</td><td>Rain</td><td>Snow</td><td>Clear</td><td>Clear</td><td>Clear</td><td>Clear</td><td>Clear</td><td>Clear</td><td>Clear</td><td>Clear</td></tr>
+<tr><th class="rowlabel">Temp</th><td>27&deg;F</td><td>30&deg;F</td><td>43&deg;F</td><td>37&deg;F</td><td>34&deg;F</td><td>39&deg;F</td><td>48&deg;F</td><td>45&deg;F</td><td>46&deg;F</td><td>48&deg;F</td><td>43&deg;F</td><td>32&deg;F</td><td>18&deg;F</td><td>21&deg;F</td><td>28&deg;F</td><td>23&deg;F</td><td>19&deg;F</td><td>25&deg;F</td><td>36&deg;F</td><td>30&deg;F</td></tr>
+<tr><th class="rowlabel">Feels like</th><td>19&deg;F <span class="muted">WC</span></td><td>22&deg;F <span class="muted">WC</span></td><td>37&deg;F <span class="muted">WC</span></td><td>31&deg;F <span class="muted">WC</span></td><td>25&deg;F <span class="muted">WC</span></td><td>31&deg;F <span class="muted">WC</span></td><td>42&deg;F <span class="muted">WC</span></td><td>37&deg;F <span class="muted">WC</span></td><td>39&deg;F <span class="muted">WC</span></td><td>41&deg;F <span class="muted">WC</span></td><td>33&deg;F <span class="muted">WC</span></td><td>19&deg;F <span class="muted">WC</span></td><td>2&deg;F <span class="muted">WC</span></td><td>8&deg;F <span class="muted">WC</span></td><td>19&deg;F <span class="muted">WC</span></td><td>15&deg;F <span class="muted">WC</span></td><td>19&deg;F</td><td>18&deg;F <span class="muted">WC</span></td><td>30&deg;F <span class="muted">WC</span></td><td>24&deg;F <span class="muted">WC</span></td></tr>
+<tr><th class="rowlabel">WBGT / Flag</th><td style="color:#cce8ff">24.6&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">28.3&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">39.3&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">33.7&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">31.7&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">36.8&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">45.1&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">41.7&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">44.0&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">46.1&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">41.8&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">30.5&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">15.8&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">19.6&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">26.7&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">20.3&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">17.2&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">22.8&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">33.0&deg;F <span class="muted">WHITE</span></td><td style="color:#cce8ff">27.2&deg;F <span class="muted">WHITE</span></td></tr>
+<tr><th class="rowlabel">Wind</th><td>320&deg;/6 kt</td><td>300&deg;/8G14 kt</td><td>280&deg;/9G15 kt</td><td>260&deg;/7G12 kt</td><td>210&deg;/10G17 kt</td><td>200&deg;/12G20 kt</td><td>190&deg;/14G23 kt</td><td>185&deg;/15G24 kt</td><td>180&deg;/17G28 kt</td><td>190&deg;/19G32 kt</td><td>230&deg;/22G38 kt</td><td>280&deg;/20G34 kt</td><td>310&deg;/15G25 kt</td><td>320&deg;/12G19 kt</td><td>330&deg;/9G14 kt</td><td>340&deg;/6G10 kt</td><td>350&deg;/4 kt</td><td>010&deg;/5 kt</td><td>020&deg;/6 kt</td><td>030&deg;/5 kt</td></tr>
+<tr><th class="rowlabel">Sky / Vis</th><td>No CIG / 10 SM</td><td>No CIG / 10 SM</td><td>No CIG / 10 SM</td><td>No CIG / 10 SM</td><td>12000 ft / 10 SM</td><td>8000 ft / 10 SM</td><td>5000 ft / 8 SM</td><td>3500 ft / 7 SM</td><td>2000 ft / 4 SM</td><td>1200 ft / 2 SM</td><td>900 ft / 2 SM</td><td>1500 ft / 3 SM</td><td>No CIG / 10 SM</td><td>No CIG / 10 SM</td><td>No CIG / 10 SM</td><td>No CIG / 10 SM</td><td>No CIG / 10 SM</td><td>No CIG / 10 SM</td><td>No CIG / 10 SM</td><td>No CIG / 10 SM</td></tr>
+<tr><th class="rowlabel">Max DA / PA</th><td>DA -1083<br>PA +870</td><td>DA -806<br>PA +900</td><td>DA +83<br>PA +940</td><td>DA -264<br>PA +950</td><td>DA -418<br>PA +1020</td><td>DA +41<br>PA +1100</td><td>DA +740<br>PA +1180</td><td>DA +575<br>PA +1240</td><td>DA +818<br>PA +1340</td><td>DA +1062<br>PA +1440</td><td>DA +739<br>PA +1470</td><td>DA -67<br>PA +1400</td><td>DA -1225<br>PA +1240</td><td>DA -1072<br>PA +1170</td><td>DA -654<br>PA +1120</td><td>DA -1076<br>PA +1070</td><td>DA -1440<br>PA +970</td><td>DA -1117<br>PA +940</td><td>DA -421<br>PA +920</td><td>DA -806<br>PA +900</td></tr>
+<tr><th class="rowlabel">PM2.5 (AQI)</th><td>8 &micro;g/m&sup3;</td><td>9 &micro;g/m&sup3;</td><td>11 &micro;g/m&sup3;</td><td>14 &micro;g/m&sup3;</td><td>10 &micro;g/m&sup3;</td><td>9 &micro;g/m&sup3;</td><td>8 &micro;g/m&sup3;</td><td>10 &micro;g/m&sup3;</td><td>12 &micro;g/m&sup3;</td><td>13 &micro;g/m&sup3;</td><td>11 &micro;g/m&sup3;</td><td>9 &micro;g/m&sup3;</td><td>7 &micro;g/m&sup3;</td><td>6 &micro;g/m&sup3;</td><td>6 &micro;g/m&sup3;</td><td>8 &micro;g/m&sup3;</td><td>7 &micro;g/m&sup3;</td><td>6 &micro;g/m&sup3;</td><td>7 &micro;g/m&sup3;</td><td>8 &micro;g/m&sup3;</td></tr>
+<tr><th class="rowlabel">GROUND OPS</th><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">W</span></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">W</span><span class="drv">P</span></td><td class="stoplight" style="background:#e53935;color:#fff">RED<br><span class="drv">W</span><span class="drv">P</span></td><td class="stoplight" style="background:#e53935;color:#fff">RED<br><span class="drv">W</span><span class="drv">P</span></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">W</span><span class="drv">P</span><span class="drv">WWA</span></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">W</span></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td></tr>
+<tr><th class="rowlabel">PERSONNEL</th><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">CS</span></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">AQ</span></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">AQ</span></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">AQ</span></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">AQ</span></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">AQ</span></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">TS</span><span class="drv">AQ</span></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">AQ</span></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">CS</span></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">CS</span></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">CS</span></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">CS</span></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">CS</span></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">CS</span></td><td class="stoplight" style="background:#fdd835;color:#1a1a2e">YELLOW<br><span class="drv">CS</span></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td><td class="stoplight" style="background:#43a047;color:#fff">GREEN<br></td></tr>
+</table>
+</div>
+<div id="legend"><span class="legend-item"><b>W</b> Wind</span><span class="legend-item"><b>P</b> Precip</span><span class="legend-item"><b>WWA</b> Winter Weather Advisory</span><span class="legend-item"><b>CS</b> Cold stress</span><span class="legend-item"><b>TS</b> Lightning (within 10nm)</span><span class="legend-item"><b>AQ</b> Air quality</span></div>
+<div id="footnote">
+GREEN = no constraint active &bull; YELLOW = caution, monitor &bull; RED = stand-down / shelter trigger for that category.
+GROUND OPS = worst of Wind / Precip / active Watch-Warning-Advisory (mobility &amp; operational safety).
+PERSONNEL = worst of Cold or Heat stress (CAPR 60-2 §2.6.13/14) / Lightning proximity (DAFMAN 91-203 §3.2-3.3, within 10 NM) / Air quality (EPA PM2.5 AQI).
+Max DA/PA computed from site elevation 1100 ft and each block's temp/altimeter, same formula as the aviation MEF builder.
+</div>
+</body>
+</html>

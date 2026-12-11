@@ -1,0 +1,103 @@
+# _criteria.toml -- weather criteria profiles for rpp_mef.py, built on CAPR 70-10 (DRAFT).
+#
+# Product colors are MINIMUM WEATHER RELEASE AUTHORITY, not hazard severity:
+#   GREEN  = any Flight Release Officer (FRO)
+#   YELLOW = Senior FRO (SFRO)
+#   RED    = Wing CC / CD / DO or CAP/DO (SFRO with Wing concurrence, 10.11.4.7.5; CAP/DO via NOC above that)
+#            Normally a no-go; CAP/DO can authorize RED in any state for an operational requirement.
+#            Items the draft calls "not authorized" are RED too (three levels only).
+# The final release authority is the HIGHER of the weather level and the RAW/ORM score band (10.11.4.2).
+# Paragraph numbers are from the DRAFT; re-check them against the published CAPR 70-10.
+# Anything under advisory_* is a local watch item and NEVER changes the release level.
+
+[capr7010_afam]
+description = "CAPR 70-10 (DRAFT) weather limits, Air Force Assigned Mission, VFR-only sortie."
+afam = true
+solo_pilot = false              # true applies the solo-pilot limits (10.11.12.5.3)
+ifr_release_possible = false    # RPP is VFR only: failing the VFR gate is RED, not a release tier
+wind_uses_gust = true           # 10.11.12.5.2 counts gusts; crosswind on gust is a conservative reading
+taf_stale_h = 8
+
+# VFR gate
+vfr_min_vis_sm = 3              # 10.11.12.3
+vfr_min_ceiling_ft = 1000       # RPP convention (1,000 ft AGL minimum altitude, 10.11.13.1.1) -- NOT a 70-10 weather minimum
+
+# IFR release tiers (used only when ifr_release_possible = true)
+fro_min_ceiling_ft = 800        # 10.11.4.7.3 / 10.11.12.4.2   (or approach minimums if higher -- not evaluated)
+fro_min_vis_sm = 2
+sfro_min_ceiling_ft = 500       # 10.11.4.7.4 / 10.11.12.4.3
+sfro_min_vis_sm = 1
+
+# Wind
+wind_max_kt = 30                # incl. gusts. AFAM: not authorized above (RED, CAP/DO decision). Non-AFAM: SFRO + Wing CC/CD/DO concurrence
+xwind_max_kt = 15               # AFAM flat cap; non-AFAM: AFM/POH max demonstrated, 15 kt if none published
+
+# Hard stops from the TAF weather group (conservative reading of 10.11.12.5.4 and .5)
+wx_nogo = ["TS", "FC", "FZ"]
+
+# Local advisories (watch items; do not change the release level)
+advisory_wind_ge = 20
+advisory_xwind_gt = 12
+advisory_vis_lt = 5
+advisory_ceil_lt = 3000
+advisory_llws_below_ft = 1000
+advisory_wx = ["RA", "DZ", "SH", "BR", "FG", "HZ", "FU", "DU", "SA", "UP", "SN", "PL", "GR", "GS", "SS", "DS", "VA", "SG"]
+
+[capr7010_afam.cites]
+vfr_vis = "10.11.12.3"
+alt_min = "10.11.13.1.1"
+wind = "10.11.12.5.2"
+xwind = "10.11.12.5.1.1"
+conv = "10.11.12.5.4"
+ice = "10.11.12.5.5"
+solo = "10.11.12.5.3"
+ifr_fro = "10.11.4.7.3"
+ifr_sfro = "10.11.4.7.4"
+ifr_wing = "10.11.4.7.5"
+orm = "10.11.4.2"
+release24 = "10.11.4.1"
+raw = "10.11.3.1.1"
+amend = "10.11.3.1.2"
+wxdet = "10.11.12.4.1"
+temp = "10.11.12.6"
+
+[capr7010_corporate]
+description = "CAPR 70-10 (DRAFT) weather limits, CAP corporate (non-AFAM) mission, IFR-capable release tiers."
+afam = false
+solo_pilot = false
+ifr_release_possible = true
+wind_uses_gust = true
+taf_stale_h = 8
+fro_min_ceiling_ft = 800
+fro_min_vis_sm = 2
+sfro_min_ceiling_ft = 500
+sfro_min_vis_sm = 1
+vfr_min_vis_sm = 3
+vfr_min_ceiling_ft = 1000
+wind_max_kt = 30
+xwind_max_kt = 15               # replace with the aircraft's AFM/POH max demonstrated crosswind if published
+wx_nogo = ["TS", "FC", "FZ"]
+advisory_wind_ge = 20
+advisory_xwind_gt = 12
+advisory_vis_lt = 5
+advisory_ceil_lt = 3000
+advisory_llws_below_ft = 1000
+advisory_wx = ["RA", "DZ", "SH", "BR", "FG", "HZ", "FU", "DU", "SA", "UP", "SN", "PL", "GR", "GS", "SS", "DS", "VA", "SG"]
+
+[capr7010_corporate.cites]
+vfr_vis = "10.11.12.3"
+alt_min = "10.11.13.1.1"
+wind = "10.11.12.5.2"
+xwind = "10.11.12.5.1"
+conv = "10.11.12.5.4"
+ice = "10.11.12.5.5"
+solo = "10.11.12.5.3"
+ifr_fro = "10.11.4.7.3"
+ifr_sfro = "10.11.4.7.4"
+ifr_wing = "10.11.4.7.5"
+orm = "10.11.4.2"
+release24 = "10.11.4.1"
+raw = "10.11.3.1.1"
+amend = "10.11.3.1.2"
+wxdet = "10.11.12.4.1"
+temp = "10.11.12.6"

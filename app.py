@@ -268,6 +268,18 @@ try:
 except Exception as e:
     print(f"⚠ Could not load Model TAF API: {e}")
 
+# Mission Execution Forecast (MEF) builder — USAF Training Squadron format
+# (per-field TAF text, hourly Ceiling/Vis/Wind/Cat/CAP/PA/DA, CAPR 70-10
+# release-level logic), ported from Gerry's laptop prototype rpp_mef.py
+# into scripts/mef_engine.py. RPP/KBAK, RPP/KDTO, NESA/MAS presets +
+# ad hoc real-world MISSION entry (AFAM or corporate/IFR-capable criteria).
+try:
+    from mef_api import mef_api
+    app.register_blueprint(mef_api, url_prefix='')
+    print("✓ MEF builder registered at /CAP_WxCOP/mef")
+except Exception as e:
+    print(f"⚠ Could not load MEF builder: {e}")
+
 # ============================================================================
 # MAIN ROUTES - Professional Production Interface
 # ============================================================================

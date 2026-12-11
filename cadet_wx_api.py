@@ -460,6 +460,28 @@ def get_wwa_for_point(cur, lat, lon):
     return [(r['phenomena'], r['significance']) for r in rows]
 
 
+def get_wwa_for_point_at(cur, lat, lon, at_time):
+    """
+    Same as get_wwa_for_point(), but for an arbitrary (possibly future)
+    time instead of NOW() -- a Watch/Warning/Advisory is often issued with
+    a future begin_time (e.g. a Winter Storm Watch effective tomorrow),
+    so this is genuine forecast-relevant data, not a NOW-only proxy. Falls
+    back to issue_time when begin_time is NULL (immediately-effective
+    products don't always set it).
+    """
+    cur.execute("""
+        SELECT phenomena, significance
+        FROM observations.wwa
+        WHERE %s BETWEEN COALESCE(begin_time, issue_time) AND end_time
+          AND ST_Contains(
+                geom,
+                ST_SetSRID(ST_MakePoint(%s, %s), 4326)
+              )
+    """, (at_time, lon, lat))
+    rows = cur.fetchall()
+    return [(r['phenomena'], r['significance']) for r in rows]
+
+
 # ---------------------------------------------------------------------------
 # GLM lightning proximity — DAFMAN 91-203 §3.2-3.3
 # ---------------------------------------------------------------------------

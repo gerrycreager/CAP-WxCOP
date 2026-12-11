@@ -14,14 +14,22 @@ changes from the HRRR version (confirmed 2026-09-20 against a real pull):
 same cfgrib variable names (gh/t/dpt/u/v, isobaricInhPa coord) work
 unchanged for RRFS's prslev product.
 
-Source: NOMADS para (pre-operational) feed, the only live real-time source
-as of 2026-09-20:
-  https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/para/rrfs.YYYYMMDD/CC/
+Source: NOMADS operational feed:
+  https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/prod/rrfs.YYYYMMDD/CC/
     rrfs.tCCz.prslev.3km.fFFF.conus.grib2  (+ .idx)
+UPDATED 2026-11-25: RRFS/REFS went operational on NOAAPort 2026-10-14 (see
+memory: project_noaaport_sbn_href_retirement) and NOMADS has now retired the
+`para` tree entirely -- every path under it 403s (confirmed: GFS's `prod`
+tree and RRFS's new `prod` tree both 200, old RRFS `para` tree 403 even for
+a bare directory listing, so this was a path removal, not a rate-limit or
+transient block). Moved SOURCE_BASE from `para` to `prod` below. The file
+naming under `prod` is unchanged for the `conus`/3km domain this module
+uses (`prod` also now carries `hi`/`pr`/`ak`/`na` domain variants at other
+resolutions, not used here).
 No S3/NODD Big Data Program bucket exists yet for RRFS/REFS (checked
 2026-09-19/20, ~10 plausible bucket names, all 404) -- SOURCE_BASE below is
 the one line to change if/when one appears (likely named noaa-rrfs-bdp-pds
-if it follows HRRR's convention), worth re-checking around/after 2026-10-14.
+if it follows HRRR's convention).
 
 Confirmed field mapping: prslev has HGT/TMP/DPT/UGRD/VGRD at 25mb steps,
 exactly 37 levels in the 100-1000mb scope this feature cares about -- same
@@ -55,35 +63,78 @@ import requests
 log = logging.getLogger('rrfs_sounding_extract')
 
 # The one line to change once an S3/NODD bucket exists -- see module docstring.
-SOURCE_BASE = 'https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/para'
-CACHE_DIR = Path('/tmp/rrfs_soundings')
+SOURCE_BASE = 'https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/prod'
+# NOT /tmp -- see rrfs_wind_fetch.py's CACHE_DIR comment: apache2.service's
+# PrivateTmp=yes means a cron-run priming script and the live Flask app
+# see two different directories under the same literal '/tmp/...' path.
+# /var/cache is outside that namespacing, shared for real between
+# prime_rrfs_cache.py (cron) and soundings_api.py (wsgi).
+CACHE_DIR = Path('/var/cache/wxcop/rrfs_soundings')
 CACHE_RETENTION_HOURS = 48
 
 WANTED_VARS = {'HGT', 'TMP', 'DPT', 'UGRD', 'VGRD'}
 MIN_MB, MAX_MB = 100, 1000
 
 
-def _latest_available_rrfs_cycle(now=None, fhr=0):
-    """Mirrors soundings_api.py's _latest_available_hrrr_cycle() -- RRFS
-    posts hourly like HRRR, same ~1-1.5hr posting lag assumption applies.
-    RRFS extends past F18 only on the four synoptic cycles (00/06/12/18Z),
-    same as HRRR, but out to F84 (not HRRR's F48) -- pick the most recent
-    synoptic cycle old enough to have that hour posted when the caller
-    wants an extended-range hour."""
+def _cycle_has_prslev(date, cycle, fhr):
+    """Cheap readiness probe: does this cycle's requested prslev .idx exist?
+    Same technique as rrfs_wind_fetch.py's _cycle_has_f000()."""
+    url = f'{SOURCE_BASE}/rrfs.{date}/{cycle}/rrfs.t{cycle}z.prslev.3km.f{fhr:03d}.conus.grib2.idx'
+    try:
+        r = requests.head(url, timeout=10)
+        if r.status_code == 404:
+            r = requests.get(url, timeout=10, stream=True)  # NOMADS's HEAD isn't always reliable for .idx
+            r.close()
+        return r.status_code == 200
+    except requests.RequestException:
+        return False
+
+
+def _latest_available_rrfs_cycle(now=None, fhr=0, max_lookback_hours=12):
+    """Mirrors soundings_api.py's _latest_available_hrrr_cycle(), but --
+    UPDATED 2026-12-05 -- actually probes NOMADS instead of guessing from a
+    fixed lag margin. Live check that day found prslev is NOT posted every
+    hourly cycle the way 2dfld is: of cycles 00-05z, only 00z and 03z had a
+    conus prslev f000 file; 01z/02z/04z/05z 404'd even though those cycles
+    had clearly run (their other products were posting fine). A fixed
+    "now minus 2h" guess landed on a dead cycle and reported RRFS as
+    unavailable even though a perfectly good cycle existed 2-3h earlier.
+    Steps backward hour-by-hour checking real NOMADS availability, same
+    pattern as rrfs_wind_fetch.py's find_ready_cycle() (which solved this
+    exact problem for 2dfld back in September). Returns (None, None) if
+    nothing in the lookback window is ready -- callers must treat that as
+    a real "not available" case, not fall through with cycle=None."""
     now = now or datetime.now(timezone.utc)
     lag = timedelta(hours=2)
-    if fhr <= 18:
-        cycle_dt = (now - lag).replace(minute=0, second=0, microsecond=0)
-        return cycle_dt.strftime('%Y%m%d'), cycle_dt.strftime('%H')
 
+    if fhr <= 18:
+        cursor = (now - lag).replace(minute=0, second=0, microsecond=0)
+        oldest = now - timedelta(hours=max_lookback_hours)
+        while cursor >= oldest:
+            date, cyc = cursor.strftime('%Y%m%d'), cursor.strftime('%H')
+            if _cycle_has_prslev(date, cyc, fhr):
+                return date, cyc
+            log.warning(f'RRFS prslev {date} {cyc}z f{fhr:02d} not ready, trying previous hour')
+            cursor -= timedelta(hours=1)
+        return None, None
+
+    # fhr > 18: only the four synoptic cycles extend that far, so step
+    # backward in 6h synoptic increments instead of hourly.
     candidate = now - lag
     synoptic_hours = [0, 6, 12, 18]
     eligible = [h for h in synoptic_hours if h <= candidate.hour]
     if eligible:
-        cycle_dt = candidate.replace(hour=max(eligible), minute=0, second=0, microsecond=0)
+        cursor = candidate.replace(hour=max(eligible), minute=0, second=0, microsecond=0)
     else:
-        cycle_dt = (candidate - timedelta(days=1)).replace(hour=18, minute=0, second=0, microsecond=0)
-    return cycle_dt.strftime('%Y%m%d'), cycle_dt.strftime('%H')
+        cursor = (candidate - timedelta(days=1)).replace(hour=18, minute=0, second=0, microsecond=0)
+    oldest = now - timedelta(hours=max_lookback_hours + 18)
+    while cursor >= oldest:
+        date, cyc = cursor.strftime('%Y%m%d'), cursor.strftime('%H')
+        if _cycle_has_prslev(date, cyc, fhr):
+            return date, cyc
+        log.warning(f'RRFS prslev {date} {cyc}z f{fhr:02d} not ready, trying previous synoptic cycle')
+        cursor -= timedelta(hours=6)
+    return None, None
 
 
 _fetch_locks = {}
@@ -189,6 +240,9 @@ def prune_cache(now=None):
         try:
             if datetime.fromtimestamp(f.stat().st_mtime, tz=timezone.utc) < cutoff:
                 f.unlink()
+                # extract_profile()/prime_index() persist a cfgrib .idx
+                # alongside the grib -- drop it too or it orphans forever.
+                Path(_indexpath_for(f)).unlink(missing_ok=True)
         except OSError:
             pass
 
@@ -197,6 +251,31 @@ def _nearest_index(lats, lons, target_lat, target_lon):
     import numpy as np
     dist2 = (lats - target_lat) ** 2 + (lons - target_lon) ** 2
     return np.unravel_index(np.argmin(dist2), dist2.shape)
+
+
+def _indexpath_for(grib_path):
+    return str(grib_path) + '.idx'
+
+
+def prime_index(grib_path):
+    """Builds and persists extract_profile()'s cfgrib .idx sidecar without
+    paying its full value-decode cost -- meant to be called by
+    prime_rrfs_cache.py right after fetch_and_cache() so the FIRST real
+    user request against a freshly-primed cycle also gets the warm-index
+    path, not just the second one. Measured 2026-12-06: building just the
+    index (no .values access) took ~10.6s on a 278MB prslev file, vs
+    ~30-45s for a full point decode -- a lot cheaper to spend in the
+    hourly cron than on a user's first click. Safe to call even if
+    extract_profile() races it on a real request: cfgrib's atomic
+    exclusive-create index write means whichever gets there first wins,
+    the other just reads the result (see extract_profile()'s comment)."""
+    import cfgrib
+    datasets = cfgrib.open_datasets(str(grib_path), backend_kwargs={'indexpath': _indexpath_for(grib_path)})
+    for ds in datasets:
+        try:
+            ds.close()
+        except Exception:
+            pass
 
 
 def extract_profile(grib_path, lat, lon):
@@ -209,7 +288,21 @@ def extract_profile(grib_path, lat, lon):
     import cfgrib
     import numpy as np
 
-    datasets = cfgrib.open_datasets(str(grib_path), backend_kwargs={'indexpath': ''})
+    # Persist cfgrib's message index alongside the cached GRIB instead of
+    # rebuilding it from scratch (a full per-message eccodes key scan) on
+    # every call -- measured 2026-12-06: a cold decode of a 278MB cached
+    # prslev file took 29.7s either way, but a SECOND decode of the SAME
+    # cached file (a different lat/lon, same cycle/fhr -- the common case,
+    # since F000 is cron-primed hourly and many users request it) dropped
+    # to 17.0s reusing the index vs 45.3s rebuilding it from scratch with
+    # indexpath=''. cfgrib writes the index via an atomic exclusive-create
+    # (see FileIndex.from_indexpath_or_filestream) and falls back to a
+    # fresh in-memory build if two requests race to create it, so this is
+    # safe under concurrent decodes of a freshly-cached file. Verified
+    # output is byte-identical to the indexpath='' path. prime_index()
+    # above builds this same sidecar proactively from the priming cron.
+    indexpath = _indexpath_for(grib_path)
+    datasets = cfgrib.open_datasets(str(grib_path), backend_kwargs={'indexpath': indexpath})
     try:
         by_level = {}
         idx = None

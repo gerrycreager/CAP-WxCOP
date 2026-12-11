@@ -50,6 +50,10 @@ M_TO_FT = 3.28084
 # Fixed cluster: KBAK + everything within ~65nm Gerry named, 2026-09-21.
 # KMJQ/I34 corrected to their real DB idents (KMQJ/KI34) after confirming
 # with Gerry -- KMJQ doesn't exist near KBAK (transposition typo).
+# KUWL (New Castle-Henry County) added back 2026-12-02 per Gerry: both
+# KUWL and KI34 are real, distinct fields near KBAK -- use both, not
+# either/or (the RPP MEF sample PDF and Gerry's own laptop MEF tool had
+# used KUWL; this cluster had KI34 instead; the mef builder wants both).
 AIRPORTS = {
     'KBAK': (39.262386, -85.895576),
     'KOVO': (39.045601, -85.605301),
@@ -58,6 +62,7 @@ AIRPORTS = {
     'KBFR': (38.840000, -86.445396),
     'KGEZ': (39.586044, -85.804024),
     'KI34': (39.326900, -85.522499),
+    'KUWL': (39.875900, -85.326500),
     'KHLB': (39.342861, -85.258441),
     'KCEV': (39.698502, -85.129700),
 }
@@ -96,7 +101,12 @@ VIS_TABLE = [
 
 def next_target_times(now=None):
     """Next three ascending 06Z/14Z/22Z timestamps >= now, rolling across
-    midnight/multiple days as needed."""
+    midnight/multiple days as needed. This is the sparse 3-point-in-time
+    OUTLOOK bulletin Gerry's laptop tool scrapes (generate_mission_tafs());
+    it was never meant to be a continuous TAF, so when the MEF builder's
+    engine (mef_engine.py) parses it as one, the gap between "now" and the
+    next 06/14/22Z checkpoint reads as "no TAF" for everything before it --
+    see mef_target_times() below, which that engine actually uses."""
     now = now or datetime.now(timezone.utc).replace(tzinfo=None)
     now = now.replace(second=0, microsecond=0)
     today = now.replace(hour=0, minute=0)
@@ -107,6 +117,26 @@ def next_target_times(now=None):
             candidates.append(d.replace(hour=hh))
     candidates = sorted(t for t in candidates if t >= now)
     return candidates[:3]
+
+
+def mef_target_times(now=None, until=None, step_hours=3, max_points=16):
+    """Dense, issuance-anchored target times for a genuine continuous
+    synthetic TAF (used by the MEF engine, not the sparse outlook bulletin
+    above): starts at the current hour -- so the TAF covers *now*, not some
+    future checkpoint -- and steps forward every step_hours through
+    `until` (the mission window's end), with at least one point past
+    `until` so the final period has a defined span. Capped at max_points
+    RRFS forecast-hour fetches (each one is the expensive, shared-across-
+    airports part) so a pathologically long mission window can't trigger
+    an unbounded number of fetches."""
+    now_hr = (now or datetime.now(timezone.utc).replace(tzinfo=None)).replace(minute=0, second=0, microsecond=0)
+    until = max(until, now_hr + timedelta(hours=step_hours)) if until else now_hr + timedelta(hours=step_hours)
+    times = [now_hr]
+    t = now_hr
+    while t < until and len(times) < max_points:
+        t += timedelta(hours=step_hours)
+        times.append(t)
+    return times
 
 
 def _cycle_has_fhour(date, cyc, fhour, domain='conus', resolution='3km'):
@@ -344,18 +374,26 @@ def format_taf(icao, groups, issue_time):
     return '\n'.join(lines) + '='
 
 
-def generate_mission_tafs(now=None):
-    """Returns (cycle_date, cycle_cyc, target_times, {icao: taf_text}).
-    Fetches+decodes each target time's RRFS file exactly ONCE for the
-    whole airport cluster (all 9 airports share the same CONUS grid file
-    per forecast hour) -- point extraction per airport is cheap, the
-    fetch+rasterio decode is not, so this matters if the page gets
-    scraped repeatedly."""
-    target_times = next_target_times(now)
+def generate_tafs_for(airports, now=None, until=None):
+    """Same pipeline as generate_mission_tafs(), parameterized by an
+    arbitrary {icao: (lat, lon)} dict instead of the fixed KBAK cluster --
+    added 2026-12-02 for the MEF builder's KDTO cluster and ad hoc MISSION
+    fields. Fetches+decodes each target time's RRFS file exactly ONCE for
+    the whole airport set passed in (they all share the same CONUS grid
+    file per forecast hour) -- point extraction per airport is cheap, the
+    fetch+rasterio decode is not, so this matters when several fields are
+    requested together.
+
+    `until`, when given, switches from the sparse 3-point 06/14/22Z outlook
+    (next_target_times()) to a dense, issuance-anchored schedule covering
+    *now* through `until` (mef_target_times()) -- the MEF engine always
+    passes its mission window's end here so the generated TAF actually
+    covers the mission, instead of only some future checkpoint."""
+    target_times = mef_target_times(now, until) if until else next_target_times(now)
     date, cyc = find_cycle_covering(target_times)
     if not date:
         return None, None, target_times, {
-            icao: f'{icao} NO RRFS CYCLE AVAILABLE=' for icao in AIRPORTS
+            icao: f'{icao} NO RRFS CYCLE AVAILABLE=' for icao in airports
         }
 
     cycle_dt = datetime.strptime(f'{date}{cyc}', '%Y%m%d%H')
@@ -368,7 +406,15 @@ def generate_mission_tafs(now=None):
 
     issue_time = datetime.now(timezone.utc).replace(tzinfo=None, second=0, microsecond=0)
     tafs = {}
-    for icao, (lat, lon) in AIRPORTS.items():
+    for icao, (lat, lon) in airports.items():
         groups = groups_for_point(all_bands, target_times, lat, lon)
         tafs[icao] = format_taf(icao, groups, issue_time)
     return date, cyc, target_times, tafs
+
+
+def generate_mission_tafs(now=None):
+    """Returns (cycle_date, cycle_cyc, target_times, {icao: taf_text}) for
+    the fixed KBAK cluster -- kept as the stable entry point scraped by
+    Gerry's laptop MEF tool. See generate_tafs_for() for the generalized
+    version used by the WxCOP MEF builder's other clusters/ad hoc missions."""
+    return generate_tafs_for(AIRPORTS, now)
