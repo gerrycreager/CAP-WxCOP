@@ -155,17 +155,7 @@ def find_cycle_covering(max_fhour, max_lookback_hours=36):
 
 
 def _cycle_has_fhour(date, cyc, fhour, domain='conus', resolution='3km'):
-    import requests
-    url = (f'{rwf.SOURCE_BASE}/rrfs.{date}/{cyc}/rrfs.t{cyc}z.2dfld.'
-           f'{resolution}.f{fhour:03d}.{domain}.grib2.idx')
-    try:
-        r = requests.head(url, timeout=10)
-        if r.status_code == 404:
-            r = requests.get(url, timeout=10, stream=True)
-            r.close()
-        return r.status_code == 200
-    except requests.RequestException:
-        return False
+    return rwf._cycle_has_f000('2dfld', date, cyc, domain=domain, resolution=resolution, fhr=fhour)
 
 
 def fetch_fhour(date, cyc, fhour):

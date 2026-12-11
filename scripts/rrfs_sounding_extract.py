@@ -26,10 +26,10 @@ transient block). Moved SOURCE_BASE from `para` to `prod` below. The file
 naming under `prod` is unchanged for the `conus`/3km domain this module
 uses (`prod` also now carries `hi`/`pr`/`ak`/`na` domain variants at other
 resolutions, not used here).
-No S3/NODD Big Data Program bucket exists yet for RRFS/REFS (checked
-2026-09-19/20, ~10 plausible bucket names, all 404) -- SOURCE_BASE below is
-the one line to change if/when one appears (likely named noaa-rrfs-bdp-pds
-if it follows HRRR's convention).
+UPDATED 2026-12-11: that S3/NODD bucket now exists -- noaa-rrfs-ops-pds
+(us-east-1, public, no AWS account needed), confirmed via a real bucket
+listing + byte-range GET to have identical key layout and byte-identical
+.idx format to NOMADS. SOURCES below tries it first, NOMADS as fallback.
 
 Confirmed field mapping: prslev has HGT/TMP/DPT/UGRD/VGRD at 25mb steps,
 exactly 37 levels in the 100-1000mb scope this feature cares about -- same
@@ -62,8 +62,13 @@ import requests
 
 log = logging.getLogger('rrfs_sounding_extract')
 
-# The one line to change once an S3/NODD bucket exists -- see module docstring.
-SOURCE_BASE = 'https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/prod'
+# See module docstring -- S3 first (avoids NOMADS's rate-limit exposure),
+# NOMADS fallback since the bucket's retention is only confirmed back to
+# 2026-08-12 and this is NOAA's first operational year for it.
+SOURCES = [
+    'https://noaa-rrfs-ops-pds.s3.amazonaws.com',
+    'https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/prod',
+]
 # NOT /tmp -- see rrfs_wind_fetch.py's CACHE_DIR comment: apache2.service's
 # PrivateTmp=yes means a cron-run priming script and the live Flask app
 # see two different directories under the same literal '/tmp/...' path.
@@ -77,17 +82,22 @@ MIN_MB, MAX_MB = 100, 1000
 
 
 def _cycle_has_prslev(date, cycle, fhr):
-    """Cheap readiness probe: does this cycle's requested prslev .idx exist?
-    Same technique as rrfs_wind_fetch.py's _cycle_has_f000()."""
-    url = f'{SOURCE_BASE}/rrfs.{date}/{cycle}/rrfs.t{cycle}z.prslev.3km.f{fhr:03d}.conus.grib2.idx'
-    try:
-        r = requests.head(url, timeout=10)
-        if r.status_code == 404:
-            r = requests.get(url, timeout=10, stream=True)  # NOMADS's HEAD isn't always reliable for .idx
-            r.close()
-        return r.status_code == 200
-    except requests.RequestException:
-        return False
+    """Cheap readiness probe: does this cycle's requested prslev .idx exist
+    on any entry in SOURCES? Same technique as rrfs_wind_fetch.py's
+    _cycle_has_f000()."""
+    key = f'rrfs.{date}/{cycle}/rrfs.t{cycle}z.prslev.3km.f{fhr:03d}.conus.grib2.idx'
+    for base in SOURCES:
+        url = f'{base}/{key}'
+        try:
+            r = requests.head(url, timeout=10)
+            if r.status_code == 404:
+                r = requests.get(url, timeout=10, stream=True)  # NOMADS's HEAD isn't always reliable for .idx
+                r.close()
+            if r.status_code == 200:
+                return True
+        except requests.RequestException:
+            continue
+    return False
 
 
 def _latest_available_rrfs_cycle(now=None, fhr=0, max_lookback_hours=12):
@@ -152,12 +162,19 @@ def _lock_for(date, cycle, fhr):
 
 
 def _parse_idx(idx_text):
+    """Skips any line that isn't well-formed numeric .idx content, rather
+    than raising -- same defensive parse as rrfs_wind_fetch.py's
+    _parse_idx() (a source can return HTTP 200 with a non-.idx error body,
+    now a real possibility with two sources instead of one)."""
     entries = []
     for line in idx_text.strip().splitlines():
         parts = line.split(':')
         if len(parts) < 5:
             continue
-        msgnum, offset = int(parts[0]), int(parts[1])
+        try:
+            msgnum, offset = int(parts[0]), int(parts[1])
+        except ValueError:
+            continue
         var, level = parts[3], parts[4]
         entries.append((msgnum, offset, var, level))
     return entries
@@ -176,10 +193,29 @@ def _cache_path(date, cycle, fhr):
     return CACHE_DIR / date / f'{cycle}z' / f'rrfs.t{cycle}z.prslev.3km.f{fhr:03d}.subset.grib2'
 
 
+def _fetch_idx(session, base, key):
+    """Returns parsed .idx entries from this one source, or None if this
+    source doesn't have the file (404) or errored -- caller moves on to
+    the next entry in SOURCES. Same pattern as rrfs_wind_fetch.py's
+    _fetch_idx()."""
+    idx_url = f'{base}/{key}.idx'
+    try:
+        r = session.get(idx_url, timeout=20)
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+    except requests.RequestException as exc:
+        log.warning('idx fetch failed on %s: %s', base, exc)
+        return None
+    return _parse_idx(r.text) or None
+
+
 def fetch_and_cache(date, cycle, fhr):
     """Same fetch-and-cache-per-cycle design as hrrr_sounding_extract.py's
-    fetch_and_cache(), pointed at RRFS's prslev product on NOMADS instead
-    of HRRR's wrfprs on S3. Returns the local path, or None if not posted."""
+    fetch_and_cache(), pointed at RRFS's prslev product. Tries each entry
+    in SOURCES in order (S3 first, NOMADS fallback) and sticks with
+    whichever one actually has the .idx for the rest of this fetch.
+    Returns the local path, or None if not posted anywhere."""
     out_path = _cache_path(date, cycle, fhr)
     if out_path.exists():
         return out_path
@@ -189,19 +225,20 @@ def fetch_and_cache(date, cycle, fhr):
             return out_path
 
         key = f'rrfs.{date}/{cycle}/rrfs.t{cycle}z.prslev.3km.f{fhr:03d}.conus.grib2'
-        idx_url = f'{SOURCE_BASE}/{key}.idx'
-        grib_url = f'{SOURCE_BASE}/{key}'
 
         with requests.Session() as session:
-            r = session.get(idx_url, timeout=20)
-            if r.status_code == 404:
-                log.warning('RRFS prslev not posted yet: %s', key)
-                return None
-            r.raise_for_status()
-            entries = _parse_idx(r.text)
-            if not entries:
+            source_base, entries = None, None
+            for base in SOURCES:
+                parsed = _fetch_idx(session, base, key)
+                if parsed:
+                    source_base, entries = base, parsed
+                    break
+
+            if source_base is None:
+                log.warning('RRFS prslev not posted yet on any source: %s', key)
                 return None
 
+            grib_url = f'{source_base}/{key}'
             head = session.head(grib_url, timeout=20)
             head.raise_for_status()
             total_size = int(head.headers['Content-Length'])
@@ -224,10 +261,10 @@ def fetch_and_cache(date, cycle, fhr):
                     resp = session.get(grib_url, headers={'Range': f'bytes={start}-{end}'}, timeout=30)
                     if resp.status_code not in (200, 206):
                         tmp_path.unlink(missing_ok=True)
-                        raise RuntimeError(f'range fetch failed: HTTP {resp.status_code}')
+                        raise RuntimeError(f'range fetch failed: HTTP {resp.status_code} ({source_base})')
                     out.write(resp.content)
             tmp_path.rename(out_path)
-        log.info('Cached %s (%d fields, %d bytes)', out_path, len(wanted), out_path.stat().st_size)
+        log.info('Cached %s from %s (%d fields, %d bytes)', out_path, source_base, len(wanted), out_path.stat().st_size)
         return out_path
 
 

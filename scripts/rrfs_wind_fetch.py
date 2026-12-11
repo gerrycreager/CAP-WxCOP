@@ -47,10 +47,21 @@ import requests
 
 log = logging.getLogger('rrfs_wind_fetch')
 
-# UPDATED 2026-11-25: NOMADS retired the `para` tree entirely now that
-# RRFS/REFS is fully operational (see rrfs_sounding_extract.py's docstring
-# for the confirmation); moved to `prod`, same file naming.
-SOURCE_BASE = 'https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/prod'
+# PROTOTYPE 2026-12-11: NOAA publishes RRFS/REFS operationally to a public
+# S3 bucket now (s3://noaa-rrfs-ops-pds, us-east-1, no AWS account needed --
+# https://registry.opendata.aws/noaa-rrfs-ops/). Confirmed via a real
+# bucket listing + byte-range GET: identical key layout
+# (rrfs.{date}/{cycle}/rrfs.t{cycle}z.{product}.{resolution}.f{fhr}.
+# {domain}.grib2[.idx]) and byte-identical .idx format to NOMADS, so this
+# is a true drop-in source, not a reimplementation. Try S3 first (avoids
+# NOMADS's rate-limit exposure entirely); fall back to NOMADS per-source
+# below if S3 doesn't have a given file -- the bucket's retention is only
+# confirmed back to 2026-08-12 and this is NOAA's first operational year
+# for it, so don't drop the NOMADS path yet.
+SOURCES = [
+    'https://noaa-rrfs-ops-pds.s3.amazonaws.com',
+    'https://nomads.ncep.noaa.gov/pub/data/nccf/com/rrfs/prod',
+]
 # NOT /tmp: confirmed 2026-12-06 that apache2.service runs with
 # PrivateTmp=yes (its own bind-mounted /tmp, invisible outside the unit)
 # while cron.service (prime_rrfs_cache.py's www-data cron) has
@@ -107,6 +118,22 @@ def _cache_path(product, date, cycle, fhr, tag, domain='conus', resolution='3km'
     return CACHE_DIR / date / f'{cycle}z' / f'rrfs.t{cycle}z.{product}.{resolution}.f{fhr:03d}.{domain}.{tag}.subset.grib2'
 
 
+def _fetch_idx(session, base, grib_key):
+    """Returns parsed .idx entries from this one source, or None if this
+    source doesn't have the file (404) or errored (network/5xx) -- either
+    way the caller should just move on to the next entry in SOURCES."""
+    idx_url = f'{base}/{grib_key}.idx'
+    try:
+        r = session.get(idx_url, timeout=20)
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+    except requests.RequestException as exc:
+        log.warning('idx fetch failed on %s: %s', base, exc)
+        return None
+    return _parse_idx(r.text) or None
+
+
 def fetch_and_cache(product, date, cycle, fhr, wanted_var_levels, tag, domain='conus', resolution='3km'):
     """Fetch a curated byte-range subset of an RRFS product for one
     forecast hour, matching exactly the (var, level-string) pairs in
@@ -117,8 +144,10 @@ def fetch_and_cache(product, date, cycle, fhr, wanted_var_levels, tag, domain='c
     'sfc10m' vs 'iso4lvl') so two scripts wanting different subsets of the
     same source file don't collide on one cache entry. `domain`/`resolution`
     select which RRFS domain file to fetch ('conus'/'ak' at 3km, 'hi'/'pr'
-    at 2.5km -- pass resolution='2p5km' for those two). Returns the local
-    path, or None if not posted yet or nothing matched."""
+    at 2.5km -- pass resolution='2p5km' for those two). Tries each entry in
+    SOURCES in order (S3 first, NOMADS fallback) and sticks with whichever
+    one actually has the .idx for the rest of this fetch. Returns the local
+    path, or None if not posted yet anywhere or nothing matched."""
     key = (product, date, cycle, fhr, tag, domain, resolution)
     out_path = _cache_path(product, date, cycle, fhr, tag, domain, resolution)
     if out_path.exists():
@@ -129,19 +158,20 @@ def fetch_and_cache(product, date, cycle, fhr, wanted_var_levels, tag, domain='c
             return out_path
 
         grib_key = f'rrfs.{date}/{cycle}/rrfs.t{cycle}z.{product}.{resolution}.f{fhr:03d}.{domain}.grib2'
-        idx_url = f'{SOURCE_BASE}/{grib_key}.idx'
-        grib_url = f'{SOURCE_BASE}/{grib_key}'
 
         with requests.Session() as session:
-            r = session.get(idx_url, timeout=20)
-            if r.status_code == 404:
-                log.warning('%s not posted yet: %s', product, grib_key)
-                return None
-            r.raise_for_status()
-            entries = _parse_idx(r.text)
-            if not entries:
+            source_base, entries = None, None
+            for base in SOURCES:
+                parsed = _fetch_idx(session, base, grib_key)
+                if parsed:
+                    source_base, entries = base, parsed
+                    break
+
+            if source_base is None:
+                log.warning('%s not posted yet on any source: %s', product, grib_key)
                 return None
 
+            grib_url = f'{source_base}/{grib_key}'
             head = session.head(grib_url, timeout=20)
             head.raise_for_status()
             total_size = int(head.headers['Content-Length'])
@@ -154,7 +184,7 @@ def fetch_and_cache(product, date, cycle, fhr, wanted_var_levels, tag, domain='c
                     wanted.append((offset, end))
 
             if not wanted:
-                log.warning('none of %s matched in %s', wanted_var_levels, grib_key)
+                log.warning('none of %s matched in %s (source=%s)', wanted_var_levels, grib_key, source_base)
                 return None
 
             out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -164,10 +194,10 @@ def fetch_and_cache(product, date, cycle, fhr, wanted_var_levels, tag, domain='c
                     resp = session.get(grib_url, headers={'Range': f'bytes={start}-{end}'}, timeout=30)
                     if resp.status_code not in (200, 206):
                         tmp_path.unlink(missing_ok=True)
-                        raise RuntimeError(f'range fetch failed: HTTP {resp.status_code}')
+                        raise RuntimeError(f'range fetch failed: HTTP {resp.status_code} ({source_base})')
                     out.write(resp.content)
             tmp_path.rename(out_path)
-        log.info('Cached %s (%d fields, %d bytes)', out_path, len(wanted), out_path.stat().st_size)
+        log.info('Cached %s from %s (%d fields, %d bytes)', out_path, source_base, len(wanted), out_path.stat().st_size)
         return out_path
 
 
@@ -200,17 +230,29 @@ def latest_available_cycle(now=None, lag_hours=2.5):
     return cycle_dt.strftime('%Y%m%d'), cycle_dt.strftime('%H')
 
 
-def _cycle_has_f000(product, date, cycle, domain='conus', resolution='3km'):
-    """Cheap readiness probe: does this cycle's F000 .idx exist yet?"""
-    url = f'{SOURCE_BASE}/rrfs.{date}/{cycle}/rrfs.t{cycle}z.{product}.{resolution}.f000.{domain}.grib2.idx'
-    try:
-        r = requests.head(url, timeout=10)
-        if r.status_code == 404:
-            r = requests.get(url, timeout=10, stream=True)  # NOMADS's HEAD isn't always reliable for .idx
-            r.close()
-        return r.status_code == 200
-    except requests.RequestException:
-        return False
+def _cycle_has_f000(product, date, cycle, domain='conus', resolution='3km', fhr=0):
+    """Cheap readiness probe: does this cycle's requested forecast hour
+    (F000 by default -- pass fhr for others) .idx exist yet, on any entry
+    in SOURCES? Despite the name this isn't F000-only any more -- kept the
+    name for the existing find_ready_cycle() callers already using it that
+    way; mef_cluster_outlook.py/mission_taf_extract.py/rrfs_model_taf.py
+    also call this directly (reaching into this module the same way they
+    already reached into SOURCE_BASE) for their own arbitrary-fhr
+    readiness checks, instead of each hand-rolling a single-source copy
+    of this same probe."""
+    key = f'rrfs.{date}/{cycle}/rrfs.t{cycle}z.{product}.{resolution}.f{fhr:03d}.{domain}.grib2.idx'
+    for base in SOURCES:
+        url = f'{base}/{key}'
+        try:
+            r = requests.head(url, timeout=10)
+            if r.status_code == 404:
+                r = requests.get(url, timeout=10, stream=True)  # NOMADS's HEAD isn't always reliable for .idx
+                r.close()
+            if r.status_code == 200:
+                return True
+        except requests.RequestException:
+            continue
+    return False
 
 
 def find_ready_cycle(product='2dfld', now=None, start_lag_hours=2.5, max_lookback_hours=6,

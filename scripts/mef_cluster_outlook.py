@@ -167,14 +167,11 @@ def extract_all(u_msg, v_msg, gust_msg, vis_msg, ceil_msg, mslp_msg, sp_msg, idx
 
 def _rrfs_cycle_fully_posted(date, cyc, max_fhour):
     """Network-only check (no cache) -- is F000 AND the far-out hour both
-    actually posted for this cycle right now."""
+    actually posted for this cycle right now. Delegates to
+    rwf._cycle_has_f000() so this gets the S3-first/NOMADS-fallback probe
+    for free instead of hand-rolling a single-source check."""
     for fhr in (0, max_fhour) if max_fhour > 0 else (0,):
-        url = (f'{rwf.SOURCE_BASE}/rrfs.{date}/{cyc}/rrfs.t{cyc}z.2dfld.'
-               f'3km.f{fhr:03d}.conus.grib2.idx')
-        try:
-            if requests.head(url, timeout=10).status_code != 200:
-                return False
-        except requests.RequestException:
+        if not rwf._cycle_has_f000('2dfld', date, cyc, domain='conus', resolution='3km', fhr=fhr):
             return False
     return True
 

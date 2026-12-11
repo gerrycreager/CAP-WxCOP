@@ -39,7 +39,6 @@ from pathlib import Path
 
 import numpy as np
 import rasterio
-import requests
 from rasterio.warp import transform as warp_transform
 
 from scripts import rrfs_wind_fetch as rwf
@@ -140,20 +139,11 @@ def mef_target_times(now=None, until=None, step_hours=3, max_points=16):
 
 
 def _cycle_has_fhour(date, cyc, fhour, domain='conus', resolution='3km'):
-    """Like rrfs_wind_fetch._cycle_has_f000(), generalized to an arbitrary
-    forecast hour -- a fresh cycle can have F000 posted while a far-out
-    hour (e.g. F20) isn't rolled out yet, so F000-only readiness isn't
-    enough to trust a cycle covers our actual target times."""
-    url = (f'{rwf.SOURCE_BASE}/rrfs.{date}/{cyc}/rrfs.t{cyc}z.2dfld.'
-           f'{resolution}.f{fhour:03d}.{domain}.grib2.idx')
-    try:
-        r = requests.head(url, timeout=10)
-        if r.status_code == 404:
-            r = requests.get(url, timeout=10, stream=True)
-            r.close()
-        return r.status_code == 200
-    except requests.RequestException:
-        return False
+    """rwf._cycle_has_f000() now takes an arbitrary fhr directly (and
+    tries S3 before NOMADS) -- a fresh cycle can have F000 posted while a
+    far-out hour (e.g. F20) isn't rolled out yet, so F000-only readiness
+    isn't enough to trust a cycle covers our actual target times."""
+    return rwf._cycle_has_f000('2dfld', date, cyc, domain=domain, resolution=resolution, fhr=fhour)
 
 
 def find_cycle_covering(target_times, max_lookback_hours=36, domain='conus', resolution='3km'):
