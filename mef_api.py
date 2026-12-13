@@ -178,31 +178,127 @@ def api_build_preset(key):
         return jsonify({'error': str(e)}), 500
 
 
-@mef_api.route('/api/mef/preset/<key>/geojson', methods=['GET'])
-def api_build_preset_geojson(key):
-    """First-pass ArcGIS Enterprise layer: one Point Feature per airfield in
-    the preset (primary + satellites), colored by release-level status.
-    General ad hoc MISSIONs deliberately excluded for now -- there's no
-    "current" one the way a preset is a standing, always-askable thing."""
-    try:
-        rep = _generate_from_request({**request.args, 'preset': key})
-        features = [{
-            'type': 'Feature',
-            'geometry': {'type': 'Point', 'coordinates': [s['lon'], s['lat']]},
-            'properties': {
+def _pick_hour(hourly, now):
+    """Closest hour-detail dict to `now` from a site's `hourly` series, or
+    None if it's empty (e.g. a satellite with no TAF at all -- obs-only)."""
+    if not hourly:
+        return None
+    return min(hourly, key=lambda h: abs(datetime.fromisoformat(h['hour']) - now))
+
+
+def _site_point_features(rep, series=False):
+    """Point Feature per site. Default: one feature per site, holding
+    whichever forecast hour is closest to right now -- a live snapshot,
+    same shape the first-pass layer always had. With `series=True`: one
+    feature per site *per forecast hour*, each carrying its own
+    `valid_time` -- enables ArcGIS Enterprise's time slider to animate the
+    mission instead of showing one static hour, since Map Viewer times a
+    layer by filtering features on a date field, not by parsing an
+    embedded array inside one feature."""
+    now = datetime.now(timezone.utc)
+    out = []
+    for s in rep['sites']:
+        hourly = s.get('hourly') or []
+        rows = hourly if (series and hourly) else [_pick_hour(hourly, now)]
+        for h in rows:
+            status = h['status'] if h else s['status']
+            props = {
                 'icao': s['icao'], 'name': s['name'], 'role': s['role'],
-                'status': s['status'],
-                'color': mef_engine.CHIP_COLORS.get(s['status'], mef_engine.CHIP_COLORS['UNKNOWN']),
+                'status': status,
+                'color': mef_engine.CHIP_COLORS.get(status, mef_engine.CHIP_COLORS['UNKNOWN']),
+                'drivers': '; '.join((h or {}).get('drivers') or []),
+                'watch': ' '.join((h or {}).get('watch') or []),
+                'wind': mef_engine.fmt_wind((h or {}).get('wdir'), (h or {}).get('wspd'), (h or {}).get('wgst')) if h else '--',
+                'crosswind_kt': (h or {}).get('xw'), 'crosswind_rwy': (h or {}).get('rwy'),
+                'vis_sm': (h or {}).get('vis'), 'ceiling_ft': (h or {}).get('ceil_ft'), 'ceiling_txt': (h or {}).get('ceil_txt'),
+                'wx': ''.join((h or {}).get('wx') or []), 'flight_cat': (h or {}).get('cat'), 'altimeter': (h or {}).get('alt'),
                 'mission': rep['meta'].get('title'), 'header': rep['meta'].get('header'),
                 'product_type': rep['meta'].get('product_type'),
                 'issued': rep['meta'].get('issued'), 'valid': rep['meta'].get('valid'),
+            }
+            if series:
+                props['valid_time'] = h['hour'] if h else None
+            out.append({'type': 'Feature', 'geometry': {'type': 'Point', 'coordinates': [s['lon'], s['lat']]}, 'properties': props})
+    return out
+
+
+def _route_line_features(rep):
+    """One LineString Feature per route leg (not one line for the whole
+    route) -- each leg carries its own arrival/on-station status/drivers
+    and timing, computed by mef_engine.build_report()'s leg_sched. Only
+    present for a mission built with an explicit route; [] for presets."""
+    legs = rep.get('route_legs') or []
+    out = []
+    for i, leg in enumerate(legs, 1):
+        if leg['from_lat'] is None or leg['to_lat'] is None:
+            continue
+        status = leg.get('onstation_status') or leg.get('arr_status') or 'UNKNOWN'
+        drivers = leg.get('onstation_drivers') or leg.get('arr_drivers') or []
+        out.append({
+            'type': 'Feature',
+            'geometry': {'type': 'LineString', 'coordinates': [[leg['from_lon'], leg['from_lat']], [leg['to_lon'], leg['to_lat']]]},
+            'properties': {
+                'leg': i, 'from': leg['from'], 'to': leg['to'], 'wp_type': leg['wp_type'], 'wp_name': leg['wp_name'],
+                'is_return': leg['is_return'], 'etd_out': leg['etd_out'], 'eta': leg['eta'], 'etd': leg['etd'],
+                'ete_min': leg['ete_min'], 'onstation_min': leg['onstation_min'], 'dist_nm': leg['dist_nm'],
+                'airspeed_kt': leg['airspeed_kt'], 'alt_msl': leg['alt_msl'], 'alt_agl': leg['alt_agl'],
+                'mgrs': leg['mgrs'], 'usng': leg['usng'],
+                'status': status, 'color': mef_engine.CHIP_COLORS.get(status, mef_engine.CHIP_COLORS['UNKNOWN']),
+                'drivers': '; '.join(drivers),
             },
-        } for s in rep['sites']]
+        })
+    return out
+
+
+@mef_api.route('/api/mef/preset/<key>/geojson', methods=['GET'])
+def api_build_preset_geojson(key):
+    """ArcGIS Enterprise layer: one Point Feature per airfield in the
+    preset (primary + satellites), colored by release-level status and
+    carrying real wind/vis/ceiling/crosswind detail, not just the color --
+    see _site_point_features(). Pass ?series=1 for one feature per
+    airfield per forecast hour instead of a single live snapshot, to drive
+    Map Viewer's time slider. Route-of-flight legs (_route_line_features)
+    are included generically but are always [] for presets today -- they
+    have no explicit route, only ad hoc missions do (see
+    /api/mef/mission/geojson below)."""
+    try:
+        rep = _generate_from_request({**request.args, 'preset': key})
+        series = str(request.args.get('series', '')).lower() in ('1', 'true', 'yes')
+        features = _site_point_features(rep, series=series) + _route_line_features(rep)
         return jsonify({'type': 'FeatureCollection', 'features': features})
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     except Exception as e:
         log.exception('Error building preset MEF GeoJSON %s', key)
+        return jsonify({'error': str(e)}), 500
+
+
+@mef_api.route('/api/mef/mission/geojson', methods=['GET'])
+def api_build_mission_geojson():
+    """GET-based ad hoc-mission GeoJSON layer -- same query-string shape as
+    /api/mef/pdf (primary/satellites, or route=<json> for a real route of
+    flight, window_start/end, criteria, etc.) so it can be added to
+    ArcGIS Enterprise as a plain "Add Layer from URL" the same way the
+    preset layers already are: Enterprise's GeoJSON layer-add issues a
+    real GET request (confirmed live via browser devtools), so a POST-only
+    endpoint can't be added that way.
+
+    Deliberately NOT the ad hoc mission *creation* API (auth, a stable
+    mission ID, persistence, retention) -- that's a separate, not-yet-built
+    piece, scoped in MEF_ENTERPRISE_SCOPING.md in the CAP-WxCOP-enterprise
+    repo. This route is read-only and unauthenticated, same posture as the
+    preset view/GeoJSON routes today -- it computes live from whatever
+    mission is described in the query string and returns it, nothing is
+    stored."""
+    try:
+        rep = _generate_from_request(request.args)
+        series = str(request.args.get('series', '')).lower() in ('1', 'true', 'yes')
+        features = _site_point_features(rep, series=series) + _route_line_features(rep)
+        return jsonify({'type': 'FeatureCollection', 'features': features})
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        log.exception('Error building ad hoc mission MEF GeoJSON')
         return jsonify({'error': str(e)}), 500
 
 

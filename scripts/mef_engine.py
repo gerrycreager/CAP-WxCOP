@@ -614,6 +614,26 @@ def fmt_dtz(dt):
     return dt.strftime("%d %b %Y • %H%MZ")
 
 
+def hour_detail(h, r, pa=None, da=None):
+    """Flatten one eval_hour() result into a flat, JSON-serializable dict
+    carrying every element evaluate() computes -- not just the status word
+    -- for structured (non-prose) consumers. Built for the ArcGIS Enterprise
+    GeoJSON layers (mef_api.py's /geojson routes), which need real per-hour
+    wind/vis/ceiling/crosswind detail per site, not just a stoplight color;
+    same shape is used for both the primary (which already had an hourly
+    list, now enriched) and satellites (which didn't expose one at all)."""
+    if r is None:
+        return {"hour": h.isoformat(), "status": "UNKNOWN", "drivers": [], "watch": [],
+                "cat": None, "wdir": None, "wspd": None, "wgst": None, "xw": None, "rwy": None,
+                "vis": None, "ceil_ft": None, "ceil_txt": None, "wx": [], "alt": None,
+                "pa": pa, "da": da}
+    p = r["prev"]
+    return {"hour": h.isoformat(), "status": r["level"], "drivers": r["level_drivers"], "watch": p["watch"],
+            "cat": p["cat"], "wdir": p["wdir"], "wspd": p["wspd"], "wgst": p["wgst"], "xw": p["xw"], "rwy": p["rwy"],
+            "vis": p["vis"], "ceil_ft": p["ceil_ft"], "ceil_txt": p["ceil_txt"], "wx": list(p["wx"]), "alt": p["alt"],
+            "pa": pa, "da": da}
+
+
 # ----------------------------------------------------------------------------
 # Data access -- replaces rpp_mef.py's spool/AWC-only functions with
 # DB-first lookups, falling back to the RRFS synthetic-TAF generator.
@@ -1097,7 +1117,8 @@ def build_report(mission, opts):
                                "dist_nm": dist_nm, "airspeed_kt": airspeed, "alt_msl": alt_msl, "alt_agl": alt_agl,
                                "eta": eta, "onstation_min": onst_min, "etd": etd, "is_return": False,
                                "mgrs": to_mgrs(to_lat, to_lon) if to_lat is not None else None,
-                               "usng": to_usng(to_lat, to_lon) if to_lat is not None else None})
+                               "usng": to_usng(to_lat, to_lon) if to_lat is not None else None,
+                               "from_lat": frm_lat, "from_lon": frm_lon, "to_lat": to_lat, "to_lon": to_lon})
             t, frm, frm_lat, frm_lon = etd, leg["icao"], to_lat, to_lon
         ret_airspeed = route.get("return_airspeed_kt") or (route["legs"][-1].get("airspeed_kt") if route["legs"] else None)
         dist_home = gc_distance_nm(frm_lat, frm_lon, site["lat"], site["lon"]) if frm_lat is not None else None
@@ -1106,7 +1127,8 @@ def build_report(mission, opts):
         leg_sched.append({"from": frm, "to": site["icao"], "wp": None, "etd_out": t, "ete_min": ret_ete,
                            "dist_nm": dist_home, "airspeed_kt": ret_airspeed, "alt_msl": None, "alt_agl": None,
                            "eta": eta_home, "onstation_min": 0, "etd": None, "is_return": True,
-                           "mgrs": to_mgrs(site["lat"], site["lon"]), "usng": to_usng(site["lat"], site["lon"])})
+                           "mgrs": to_mgrs(site["lat"], site["lon"]), "usng": to_usng(site["lat"], site["lon"]),
+                           "from_lat": frm_lat, "from_lon": frm_lon, "to_lat": site["lat"], "to_lon": site["lon"]})
         we_ = max(we_, eta_home.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1))
 
     need_model = [icao for icao in all_ids if not _db_taf(icao)[0]]
@@ -1181,19 +1203,27 @@ def build_report(mission, opts):
             except ValueError:
                 pass
         tr, _ = get_taf(icao, model_batch)
-        tstat = None
+        tstat, shourly = None, []
         if tr:
             try:
                 tf = parse_taf(tr, now)
-                trs, tt = [], ws_.replace(minute=0)
+                trs, thrs, tt = [], [], ws_.replace(minute=0)
                 while tt < we_:
+                    thrs.append(tt)
                     trs.append(eval_hour(tf, tt, s, crit))
                     tt += timedelta(hours=1)
                 if any(trs):
                     tstat = worst_of(trs)
+                # Per-hour detail for this satellite, same shape as the
+                # primary's own `hourly` -- so the mapping layer gets real
+                # wind/vis/ceiling detail per hour here too, not just the
+                # worst-of-window `tstat` word kept above for the existing
+                # HTML renderer.
+                shourly = [hour_detail(h2, r2) for h2, r2 in zip(thrs, trs)]
             except ValueError:
                 pass
-        sat_rows.append({"icao": icao, "name": s.get("name", ""), "obs": obs, "taf": tstat, "has_rwy": bool(s["runways"])})
+        sat_rows.append({"icao": icao, "name": s.get("name", ""), "obs": obs, "taf": tstat, "has_rwy": bool(s["runways"]),
+                          "hourly": shourly})
 
     if leg_sched:
         sats_by_icao = {s["icao"]: s for s in sats}
@@ -1246,9 +1276,7 @@ def build_report(mission, opts):
     sun = sun_times(ws_, site["lat"], site["lon"])
     ptype, ptext = product_type(now, ws_, we_, cites)
 
-    hourly = [{"hour": h.isoformat(), "status": r["level"] if r else "UNKNOWN",
-               "drivers": r["level_drivers"] if r else [], "watch": r["prev"]["watch"] if r else [], "pa": pa, "da": da}
-              for h, r, tc, alt, pa, da in grid]
+    hourly = [hour_detail(h, r, pa, da) for h, r, tc, alt, pa, da in grid]
 
     meta = {
         "header": opts.get("header") or mission.get("header", "Civil Air Patrol"),
@@ -1538,14 +1566,39 @@ def build_report(mission, opts):
     # METAR's status, then UNKNOWN if neither was available.
     sats_by_icao = {s["icao"]: s for s in sats}
     sites_out = [{"icao": site["icao"], "name": site.get("name", ""), "lat": site["lat"], "lon": site["lon"],
-                  "role": "primary", "status": overall or "UNKNOWN"}]
+                  "role": "primary", "status": overall or "UNKNOWN", "hourly": hourly}]
     for s in sat_rows:
         fld = sats_by_icao.get(s["icao"], {})
         status = s["taf"] or (s["obs"]["ev"]["status"] if s["obs"] else None) or "UNKNOWN"
         sites_out.append({"icao": s["icao"], "name": s.get("name", ""), "lat": fld.get("lat", 0), "lon": fld.get("lon", 0),
-                           "role": "satellite", "status": status})
+                           "role": "satellite", "status": status, "hourly": s.get("hourly", [])})
+
+    # Route-of-flight legs, kept structured for the same reason sites_out is
+    # -- leg_sched already has real geometry/timing/per-leg status computed
+    # (see the ROUTE OF FLIGHT section above), it just never left this
+    # function before. Only present for a mission built with an explicit
+    # route (mef_engine.build_mission(..., route=...)) -- RPP/NESA presets
+    # have no route, so this stays None for them.
+    route_legs_out = None
+    if leg_sched:
+        def _iso(d):
+            return d.isoformat() if d else None
+        route_legs_out = [{
+            "from": leg["from"], "to": leg["to"],
+            "wp_type": (leg["wp"]["type"] if leg.get("wp") else "airport"),
+            "wp_name": (leg["wp"]["name"] if leg.get("wp") else ""),
+            "from_lat": leg["from_lat"], "from_lon": leg["from_lon"],
+            "to_lat": leg["to_lat"], "to_lon": leg["to_lon"],
+            "etd_out": _iso(leg["etd_out"]), "ete_min": leg["ete_min"], "dist_nm": leg["dist_nm"],
+            "airspeed_kt": leg["airspeed_kt"], "alt_msl": leg["alt_msl"], "alt_agl": leg["alt_agl"],
+            "eta": _iso(leg["eta"]), "onstation_min": leg["onstation_min"], "etd": _iso(leg["etd"]),
+            "is_return": leg["is_return"], "mgrs": leg["mgrs"], "usng": leg["usng"],
+            "arr_status": leg.get("arr_status"), "arr_drivers": leg.get("arr_drivers") or [],
+            "onstation_status": leg.get("onstation_status"), "onstation_drivers": leg.get("onstation_drivers") or [],
+        } for leg in leg_sched]
 
     return {"meta": meta, "sections": secs, "overall": overall, "notes": notes, "hourly": hourly, "sites": sites_out,
+            "route_legs": route_legs_out,
             "key": {"mission": mission.get("id", ""), "issued": now.isoformat(), "window_start": ws_.isoformat(), "window_end": we_.isoformat()}}
 
 
