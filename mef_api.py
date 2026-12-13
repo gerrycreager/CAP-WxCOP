@@ -178,6 +178,34 @@ def api_build_preset(key):
         return jsonify({'error': str(e)}), 500
 
 
+@mef_api.route('/api/mef/preset/<key>/geojson', methods=['GET'])
+def api_build_preset_geojson(key):
+    """First-pass ArcGIS Enterprise layer: one Point Feature per airfield in
+    the preset (primary + satellites), colored by release-level status.
+    General ad hoc MISSIONs deliberately excluded for now -- there's no
+    "current" one the way a preset is a standing, always-askable thing."""
+    try:
+        rep = _generate_from_request({**request.args, 'preset': key})
+        features = [{
+            'type': 'Feature',
+            'geometry': {'type': 'Point', 'coordinates': [s['lon'], s['lat']]},
+            'properties': {
+                'icao': s['icao'], 'name': s['name'], 'role': s['role'],
+                'status': s['status'],
+                'color': mef_engine.CHIP_COLORS.get(s['status'], mef_engine.CHIP_COLORS['UNKNOWN']),
+                'mission': rep['meta'].get('title'), 'header': rep['meta'].get('header'),
+                'product_type': rep['meta'].get('product_type'),
+                'issued': rep['meta'].get('issued'), 'valid': rep['meta'].get('valid'),
+            },
+        } for s in rep['sites']]
+        return jsonify({'type': 'FeatureCollection', 'features': features})
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        log.exception('Error building preset MEF GeoJSON %s', key)
+        return jsonify({'error': str(e)}), 500
+
+
 @mef_api.route('/api/mef/mission', methods=['POST'])
 def api_build_mission():
     try:

@@ -181,6 +181,24 @@ def get_impacts_airports():
         return jsonify({'error': str(e)}), 500
 
 
+# ── GET /airports.geojson ────────────────────────────────────────────────────────
+# Same query/params as /airports -- first-pass ArcGIS Enterprise layer, so
+# Enterprise can add this as a plain "GeoJSON" external layer and reuse the
+# exact color-coding the Flight Ops Impacts page already uses.
+@weather_impacts_api.route('/airports.geojson', methods=['GET'])
+def get_impacts_airports_geojson():
+    resp = get_impacts_airports()
+    if isinstance(resp, tuple):
+        return resp
+    payload = resp.get_json()
+    features = [{
+        'type': 'Feature',
+        'geometry': {'type': 'Point', 'coordinates': [a['lon'], a['lat']]},
+        'properties': {k: v for k, v in a.items() if k not in ('lat', 'lon')},
+    } for a in payload['airports'] if a['lat'] is not None and a['lon'] is not None]
+    return jsonify({'type': 'FeatureCollection', 'features': features})
+
+
 # ── GET /station/<id> ──────────────────────────────────────────────────────────
 @weather_impacts_api.route('/station/<station_id>', methods=['GET'])
 def get_impacts_station(station_id):

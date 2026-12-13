@@ -1529,7 +1529,23 @@ def build_report(mission, opts):
         ["NOTE: " + n for n in notes]}
     secs.append(prov)
 
-    return {"meta": meta, "sections": secs, "overall": overall, "notes": notes, "hourly": hourly,
+    # Per-site status, kept structured (not just baked into sections' HTML/md
+    # text) so a mapping consumer (e.g. the ArcGIS Enterprise GeoJSON layer,
+    # mef_api.py's /geojson route) can place a colored marker per airfield
+    # without re-parsing rendered prose. Primary's status is `overall` (it's
+    # already derived solely from the primary's own TAF); each satellite
+    # prefers its own TAF-window worst-of status, falling back to its latest
+    # METAR's status, then UNKNOWN if neither was available.
+    sats_by_icao = {s["icao"]: s for s in sats}
+    sites_out = [{"icao": site["icao"], "name": site.get("name", ""), "lat": site["lat"], "lon": site["lon"],
+                  "role": "primary", "status": overall or "UNKNOWN"}]
+    for s in sat_rows:
+        fld = sats_by_icao.get(s["icao"], {})
+        status = s["taf"] or (s["obs"]["ev"]["status"] if s["obs"] else None) or "UNKNOWN"
+        sites_out.append({"icao": s["icao"], "name": s.get("name", ""), "lat": fld.get("lat", 0), "lon": fld.get("lon", 0),
+                           "role": "satellite", "status": status})
+
+    return {"meta": meta, "sections": secs, "overall": overall, "notes": notes, "hourly": hourly, "sites": sites_out,
             "key": {"mission": mission.get("id", ""), "issued": now.isoformat(), "window_start": ws_.isoformat(), "window_end": we_.isoformat()}}
 
 
