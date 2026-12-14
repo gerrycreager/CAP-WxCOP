@@ -87,7 +87,7 @@
            2026-12-03 review; see scripts/ground_team_mef.py render_html() ---- */
         #groundTeamFields { display: none; }
         #groundTeamFields.show { display: block; }
-        .site-row { display: grid; grid-template-columns: 20px 1.6fr 70px 95px 95px 75px 1fr 28px; gap: 6px; align-items: center; margin-bottom: 6px; }
+        .site-row { display: grid; grid-template-columns: 20px 1.6fr 70px 1.4fr 75px 1fr 28px; gap: 6px; align-items: center; margin-bottom: 6px; }
         .site-row input, .site-row select { padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; width: 100%; }
         .site-row .site-icao { text-transform: uppercase; }
         .site-row-header { font-size: 11px; font-weight: 700; color: #666; text-transform: uppercase; margin-bottom: 4px; }
@@ -190,11 +190,12 @@
                     <label>Site chain (in deployment order -- e.g. ICP &rarr; marshalling area &rarr; search area)</label>
                     <div class="site-row site-row-header">
                         <span></span>
-                        <span>Site name</span><span>ICAO (opt.)</span><span>Lat</span><span>Lon</span>
+                        <span>Site name</span><span>ICAO (opt.)</span><span>Location</span>
                         <span>Elev (ft)</span><span>Role</span><span></span>
                     </div>
                     <div id="gtSites"></div>
                     <button type="button" class="secondary-btn" style="margin-top:6px; align-self:flex-start; width:auto;" onclick="addSiteRow()">+ Add site</button>
+                    <div style="font-size:11px; color:#777; margin-top:4px;">Location accepts decimal lat,lon (e.g. "38.8058,-104.7008"), an MGRS/USNG grid string, or may be left blank if ICAO resolves to a known airport/NAVAID/fix (auto-fills on blur, including elevation where known).</div>
                 </div>
                 <div class="form-row">
                     <div class="form-field">
@@ -340,16 +341,36 @@ function selectPreset(key) {
 
 function siteRowHtml(n, site) {
     site = site || {};
+    const coord = site.coord || ((site.lat ?? '') !== '' && (site.lon ?? '') !== '' ? `${site.lat},${site.lon}` : '');
     return `<div class="site-row" data-site>
         <span class="leg-num">${n}.</span>
         <input type="text" class="site-name" placeholder="Site name" value="${site.name || ''}">
-        <input type="text" class="site-icao" placeholder="opt." maxlength="4" value="${site.icao || ''}">
-        <input type="number" class="site-lat" placeholder="lat" step="any" value="${site.lat ?? ''}">
-        <input type="number" class="site-lon" placeholder="lon" step="any" value="${site.lon ?? ''}">
+        <input type="text" class="site-icao" placeholder="opt." maxlength="4" value="${site.icao || ''}" onblur="autofillSiteCoord(this)">
+        <input type="text" class="site-coord" placeholder="lat,lon or MGRS/USNG" value="${coord}">
         <input type="number" class="site-elev" placeholder="ft" min="0" value="${site.elev_ft ?? ''}">
         <input type="text" class="site-role" placeholder="e.g. ICP" value="${site.role || ''}">
         <button type="button" class="leg-remove" onclick="removeSiteRow(this)">&times;</button>
     </div>`;
+}
+
+async function autofillSiteCoord(icaoInput) {
+    const row = icaoInput.closest('.site-row');
+    const coordInput = row.querySelector('.site-coord');
+    const elevInput = row.querySelector('.site-elev');
+    const icao = icaoInput.value.trim().toUpperCase();
+    icaoInput.value = icao;
+    if (!icao || coordInput.value.trim()) return;  // don't clobber an already-entered location
+    try {
+        const r = await fetch(`/CAP_WxCOP/api/mef/waypoint-lookup?icao=${encodeURIComponent(icao)}`);
+        const data = await parseJsonResponse(r);
+        if (!r.ok) return;  // silent -- not found just means the user types a location manually
+        coordInput.value = `${data.lat.toFixed(5)},${data.lon.toFixed(5)}`;
+        if (!elevInput.value && data.elev_ft !== null && data.elev_ft !== undefined) {
+            elevInput.value = Math.round(data.elev_ft);
+        }
+    } catch (err) {
+        // Lookup failing shouldn't block manual entry
+    }
 }
 
 function addSiteRow(site) {
@@ -362,14 +383,16 @@ function removeSiteRow(btn) {
 }
 
 function collectSites() {
+    // lat/lon/MGRS/USNG parsing and ICAO resolution both happen server-side
+    // (mef_api._groundteam_sites_from_request) so this just passes the raw
+    // coord string + icao through; a site needs a name and either one.
     return Array.from(document.querySelectorAll('#gtSites .site-row')).map(row => ({
         name: row.querySelector('.site-name').value.trim(),
         icao: row.querySelector('.site-icao').value.trim().toUpperCase(),
-        lat: parseFloat(row.querySelector('.site-lat').value),
-        lon: parseFloat(row.querySelector('.site-lon').value),
-        elev_ft: parseFloat(row.querySelector('.site-elev').value) || 0,
+        coord: row.querySelector('.site-coord').value.trim(),
+        elev_ft: row.querySelector('.site-elev').value.trim(),  // blank lets the server resolve it from ICAO
         role: row.querySelector('.site-role').value.trim(),
-    })).filter(s => s.name && !isNaN(s.lat) && !isNaN(s.lon));
+    })).filter(s => s.name && (s.coord || s.icao));
 }
 
 function gtParams() {

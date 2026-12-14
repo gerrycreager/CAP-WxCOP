@@ -44,6 +44,7 @@ from auth import login_required_json
 from scripts.mef_clusters import PRESETS, get_preset, preset_list
 from scripts import mef_engine
 from scripts import ground_team_mef
+from incident_archive import _parse_mgrs_or_usng  # same MGRS/USNG grid parser the Incident Archive page uses
 
 log = logging.getLogger(__name__)
 mef_api = Blueprint('mef_api', __name__)
@@ -395,6 +396,25 @@ def api_email_request():
 # ground teams aren't airfields), so it gets its own small request parser
 # and its own renderer module (scripts/ground_team_mef.py).
 
+_LATLON_PAIR_RE = re.compile(r'^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$')
+
+
+def _parse_site_coord(raw):
+    """A ground-team site's location field accepts plain decimal lat,lon
+    ('38.8058,-104.7008' or space-separated) or an MGRS/USNG grid string --
+    reuses incident_archive._parse_mgrs_or_usng rather than re-implementing
+    it (same NAD83/WGS84 grid, same convention as AvTrack's locate.py/
+    sorties.py). Returns None for a blank string; raises ValueError on a
+    non-blank string that's neither shape."""
+    s = (raw or '').strip()
+    if not s:
+        return None
+    m = _LATLON_PAIR_RE.match(s)
+    if m:
+        return float(m.group(1)), float(m.group(2))
+    return _parse_mgrs_or_usng(s)
+
+
 def _groundteam_sites_from_request(args):
     raw_sites = args.get('sites')
     if isinstance(raw_sites, str):
@@ -406,17 +426,58 @@ def _groundteam_sites_from_request(args):
         name = (s.get('name') or '').strip()
         if not name:
             raise ValueError('Every site needs a name')
+        icao = (s.get('icao') or '').strip().upper() or None
+        elev_ft_raw = s.get('elev_ft')
+
+        lat = lon = None
         try:
-            lat = float(s['lat'])
-            lon = float(s['lon'])
-            elev_ft = float(s.get('elev_ft') or 0)
-        except (KeyError, TypeError, ValueError):
-            raise ValueError(f'Site {name!r} needs numeric lat/lon (and elev_ft)')
+            parsed = _parse_site_coord(s.get('coord'))
+        except ValueError as e:
+            raise ValueError(f'Site {name!r}: {e}')
+        if parsed is not None:
+            lat, lon = parsed
+        if lat is None and s.get('lat') not in (None, '') and s.get('lon') not in (None, ''):
+            try:  # back-compat: bare numeric lat/lon fields, pre-dates the combined coord field
+                lat, lon = float(s['lat']), float(s['lon'])
+            except (TypeError, ValueError):
+                raise ValueError(f'Site {name!r} has invalid lat/lon')
+
+        resolved_elev_ft = None
+        if lat is None:
+            if not icao:
+                raise ValueError(f'Site {name!r} needs a location: lat/lon, MGRS/USNG, or a resolvable ICAO/ID')
+            wp = mef_engine.resolve_waypoint(icao)
+            if not wp:
+                raise ValueError(f'Site {name!r}: {icao!r} not found -- provide lat/lon or MGRS/USNG instead')
+            lat, lon, resolved_elev_ft = wp['lat'], wp['lon'], wp.get('elev_ft')
+
+        try:
+            elev_ft = float(elev_ft_raw) if elev_ft_raw not in (None, '') else float(resolved_elev_ft or 0)
+        except (TypeError, ValueError):
+            raise ValueError(f'Site {name!r} has an invalid elev_ft')
+
         sites.append({
-            'name': name, 'icao': (s.get('icao') or '').strip().upper() or None,
-            'lat': lat, 'lon': lon, 'elev_ft': elev_ft, 'role': (s.get('role') or '').strip(),
+            'name': name, 'icao': icao, 'lat': lat, 'lon': lon, 'elev_ft': elev_ft,
+            'role': (s.get('role') or '').strip(),
         })
     return sites
+
+
+@mef_api.route('/api/mef/waypoint-lookup', methods=['GET'])
+def api_waypoint_lookup():
+    """Read-only airport/NAVAID/fix lookup by ICAO/ID -- used by the Ground
+    Team MEF form to auto-populate a site's coordinates as soon as an ICAO
+    is entered. Same resolver the MISSION route-of-flight path already
+    relies on (mef_engine.resolve_waypoint); unauthenticated like the other
+    read-only MEF lookup/preset routes -- no admin action, no external
+    command, just a DB read of public airport/NAVAID/fix data."""
+    ident = (request.args.get('icao') or '').strip().upper()
+    if not ident:
+        return jsonify({'error': 'icao is required'}), 400
+    wp = mef_engine.resolve_waypoint(ident)
+    if not wp:
+        return jsonify({'error': f'{ident!r} not found'}), 404
+    return jsonify(wp)
 
 
 def _groundteam_params_from_request(args):
