@@ -163,7 +163,8 @@ def block_from_rrfs(vals, elev_ft):
     }
 
 
-def build_ground_team_report(sites, now=None, days=3, step_hours=6, tz_offset_hours=-7, tz_label='MST'):
+def build_ground_team_report(sites, now=None, days=3, step_hours=6, tz_offset_hours=-7, tz_label='MST',
+                              start_time=None):
     """sites: ordered list of dicts {name, icao(optional), lat, lon,
     elev_ft, role}. Returns a report dict ready for render_html/render_pptx.
     Raises RuntimeError if no RRFS cycle currently covers the window (same
@@ -173,7 +174,13 @@ def build_ground_team_report(sites, now=None, days=3, step_hours=6, tz_offset_ho
 
     tz_offset_hours/tz_label are display-only (grouping blocks into local
     calendar days, formatting local time labels) -- all fetching/target-time
-    math above stays in UTC regardless."""
+    math above stays in UTC regardless.
+
+    start_time: naive local datetime (same civil time tz_offset_hours/tz_label
+    describe) the team is estimated to depart the first site; None defaults to
+    right now. Used only to chain estimated departure/arrival times across the
+    transit legs (including an automatic return-to-first-site leg) -- it does
+    NOT shift which RRFS target_times get fetched/displayed above."""
     now = (now or datetime.now(timezone.utc)).replace(tzinfo=None, minute=0, second=0, microsecond=0)
     until = now + timedelta(hours=days * 24)
     target_times = mef_target_times(now, until, step_hours=step_hours, max_points=days * 24 // step_hours + 2)
@@ -244,17 +251,48 @@ def build_ground_team_report(sites, now=None, days=3, step_hours=6, tz_offset_ho
         cur.close()
         conn.close()
 
+    start_utc = ((start_time - timedelta(hours=tz_offset_hours)) if start_time is not None
+                 else datetime.now(timezone.utc).replace(tzinfo=None, second=0, microsecond=0))
+
+    # Forward chain (the deployment order as entered), then an automatic
+    # return-to-first-site leg per hop in reverse (same real-road distances,
+    # not a new great-circle guess) -- Gerry asked for a round-trip/total
+    # sortie estimate, and a ground team driving a site chain comes back the
+    # way it went out, not as the crow flies.
+    cursor = start_utc
     transits = []
     for i in range(len(sites) - 1):
         a, b = sites[i], sites[i + 1]
         nm = gc_distance_nm(a['lat'], a['lon'], b['lat'], b['lon'])
+        road_mi = nm * 1.15078 * 1.25
+        drive_hr = road_mi / 45.0
+        etd, eta = cursor, cursor + timedelta(hours=drive_hr)
         transits.append({'from': a['name'], 'to': b['name'], 'nm': nm,
-                          'road_mi_est': nm * 1.15078 * 1.25, 'drive_hr_est': nm * 1.15078 * 1.25 / 45.0})
+                          'road_mi_est': road_mi, 'drive_hr_est': drive_hr,
+                          'etd': etd, 'eta': eta, 'is_return': False})
+        cursor = eta
+
+    return_transits = []
+    for leg in reversed(transits):
+        etd, eta = cursor, cursor + timedelta(hours=leg['drive_hr_est'])
+        return_transits.append({'from': leg['to'], 'to': leg['from'], 'nm': leg['nm'],
+                                 'road_mi_est': leg['road_mi_est'], 'drive_hr_est': leg['drive_hr_est'],
+                                 'etd': etd, 'eta': eta, 'is_return': True})
+        cursor = eta
+
+    # "Transit only" -- deliberately excludes time on station at each site,
+    # since nothing in this report models that (no dwell-time input exists
+    # yet); the returned/rendered duration says so explicitly rather than
+    # silently implying a true door-to-door sortie time.
+    total_transit_hr = sum(t['drive_hr_est'] for t in transits) + sum(t['drive_hr_est'] for t in return_transits)
+    sortie_return_eta = cursor
 
     return {
-        'sites': out_sites, 'transits': transits, 'cycle': (date, cyc), 'cycle_dt': cycle_dt,
+        'sites': out_sites, 'transits': transits, 'return_transits': return_transits,
+        'cycle': (date, cyc), 'cycle_dt': cycle_dt,
         'target_times': target_times, 'generated_at': datetime.now(timezone.utc), 'step_hours': step_hours,
         'tz_offset_hours': tz_offset_hours, 'tz_label': tz_label,
+        'start_time': start_utc, 'total_transit_hr': total_transit_hr, 'sortie_return_eta': sortie_return_eta,
     }
 
 
@@ -271,6 +309,22 @@ WBGT_COLOR = {"WHITE": "#1a7a3a", "GREEN": "#1a7a3a", "YELLOW": "#8a6a00", "RED"
 
 def _local(dt, tz_offset_hours):
     return dt + timedelta(hours=tz_offset_hours)
+
+
+def fmt_clock(dt, tz_offset_hours, tz_label):
+    """Local wall-clock plus a standard DDHHMMZ aviation/ops date-time group,
+    e.g. '12/0730 MST (121430Z)' -- unambiguous across a multi-day window
+    without repeating the full date twice."""
+    local = _local(dt, tz_offset_hours)
+    return '%s %s (%sZ)' % (local.strftime('%d/%H%M'), tz_label, dt.strftime('%d%H%M'))
+
+
+def fmt_hr(hr):
+    h = int(hr)
+    m = round((hr - h) * 60)
+    if m == 60:
+        h, m = h + 1, 0
+    return '%dh%02dm' % (h, m)
 
 
 def group_by_day(blocks, tz_offset_hours):
@@ -408,39 +462,40 @@ def render_html(report):
             legend=legend_items,
         ))
 
-    transit_html = "".join("""<div class="transit">
+    def transit_strip(t):
+        label = 'RETURN &bull; ' if t.get('is_return') else ''
+        return """<div class="transit{cls}">
   <div class="transit-arrow">&#8681;</div>
-  <div class="transit-body"><b>{frm} &rarr; {to}</b> &bull; {nm:.0f} nm direct &bull; ~{mi:.0f} road mi &bull;
-    ~{hr:.1f} hr drive (est.)</div>
-</div>""".format(frm=t['from'], to=t['to'], nm=t['nm'], mi=t['road_mi_est'], hr=t['drive_hr_est'])
-        for t in report['transits'])
+  <div class="transit-body"><b>{label}{frm} &rarr; {to}</b> &bull; {nm:.0f} nm direct &bull; ~{mi:.0f} road mi &bull;
+    ~{hrtxt} drive (est.) &bull; Depart {etd} &bull; Arrive {eta}</div>
+</div>""".format(cls=' transit-return' if t.get('is_return') else '', label=label, frm=t['from'], to=t['to'],
+                   nm=t['nm'], mi=t['road_mi_est'], hrtxt=fmt_hr(t['drive_hr_est']),
+                   etd=fmt_clock(t['etd'], tz_off, tz_label), eta=fmt_clock(t['eta'], tz_off, tz_label))
 
-    # Interleave transit strips between site panels
+    transit_pieces = [transit_strip(t) for t in report['transits']]
+
+    # Interleave forward transit strips between site panels, then append
+    # the return-leg strips (if any) after the last panel.
     body = ""
-    for i, p in enumerate(panels):
-        body += p
-        if i < len(report['transits']):
-            body += transit_html.split('</div>\n</div>')[i] + '</div>\n</div>' if False else ""
-    # (interleave properly rather than the placeholder above)
-    body = ""
-    transit_pieces = transit_html_pieces = [
-        """<div class="transit">
-  <div class="transit-arrow">&#8681;</div>
-  <div class="transit-body"><b>{frm} &rarr; {to}</b> &bull; {nm:.0f} nm direct &bull; ~{mi:.0f} road mi &bull;
-    ~{hr:.1f} hr drive (est.)</div>
-</div>""".format(frm=t['from'], to=t['to'], nm=t['nm'], mi=t['road_mi_est'], hr=t['drive_hr_est'])
-        for t in report['transits']
-    ]
     for i, p in enumerate(panels):
         body += p
         if i < len(transit_pieces):
             body += transit_pieces[i]
+    body += "".join(transit_strip(t) for t in report.get('return_transits') or [])
+
+    sortie_html = ""
+    if report.get('transits') or report.get('return_transits'):
+        sortie_html = """
+<div class="gtm-sortie">Estimated start {start} &bull; total transit (out + return, {hrtxt}) --
+  excludes time on station at each site, which isn't modeled here &bull; estimated return to {first} by {ret}.</div>
+""".format(start=fmt_clock(report['start_time'], tz_off, tz_label), hrtxt=fmt_hr(report['total_transit_hr']),
+            first=report['sites'][0]['name'], ret=fmt_clock(report['sortie_return_eta'], tz_off, tz_label))
 
     return """
 <div class="gtm-banner">Real RRFS cycle {cycle} &bull; generated {gen}Z &bull; PM2.5 and lightning proximity are
   CURRENT observations held flat across the window (no forecast source for either exists in WxCOP today) --
   every other value (temp/wind/sky/precip/WBGT/DA-PA, and any active Watch/Warning/Advisory) is the real
-  RRFS-driven forecast for that block's actual time.</div>
+  RRFS-driven forecast for that block's actual time.</div>{sortie}
 <div class="gtm-root">
 {body}
 </div>
@@ -448,7 +503,7 @@ def render_html(report):
 GREEN = no constraint active &bull; YELLOW = caution, monitor &bull; RED = stand-down / shelter trigger for that category.
 GROUND OPS = worst of Wind / Precip / active Watch-Warning-Advisory (mobility &amp; operational safety).
 PERSONNEL = worst of Cold or Heat stress (CAPR 60-2 &sect;2.6.13/14) / Lightning proximity (DAFMAN 91-203 &sect;3.2-3.3, within 10 NM, current obs) / Air quality (EPA PM2.5 AQI, current obs).
-</div>""".format(cycle=cycle_str, gen=report['generated_at'].strftime('%Y-%m-%d %H:%M'), body=body)
+</div>""".format(cycle=cycle_str, gen=report['generated_at'].strftime('%Y-%m-%d %H:%M'), body=body, sortie=sortie_html)
 
 
 # ---------------------------------------------------------------------------
@@ -577,6 +632,12 @@ def render_pptx(report, path, title='CAP GROUND TEAM ACTIVITIES MEF', subtitle='
               'PM2.5 and lightning proximity are current observations held flat across the window '
               '(no forecast source for either exists today). All other values are the real RRFS forecast.',
               size=12, color=PPTX_MUTED, align=PP_ALIGN.CENTER)
+    if report.get('transits') or report.get('return_transits'):
+        add_text(s, Inches(0.7), Inches(5.35), Inches(12), Inches(0.5),
+                  'Est. start %s  |  Total transit (out + return): %s  |  Est. return by %s' % (
+                      fmt_clock(report['start_time'], tz_off, tz_label), fmt_hr(report['total_transit_hr']),
+                      fmt_clock(report['sortie_return_eta'], tz_off, tz_label)),
+                  size=14, color=PPTX_MUTED, align=PP_ALIGN.CENTER)
 
     # -- Mission flow slide --
     s = prs.slides.add_slide(blank)
@@ -619,10 +680,20 @@ def render_pptx(report, path, title='CAP GROUND TEAM ACTIVITIES MEF', subtitle='
             arrow.line.fill.background()
             arrow.shadow.inherit = False
             t = report['transits'][i]
-            add_text(s, x + box_w, y + Inches(1.4), gap, Inches(0.8),
-                      '%.0f nm\n~%.1f hr drive (est.)' % (t['nm'], t['drive_hr_est']),
-                      size=12, color=PPTX_MUTED, align=PP_ALIGN.CENTER)
+            add_text(s, x + box_w, y + Inches(1.4), gap, Inches(1.0),
+                      '%.0f nm, ~%s drive\nDepart %s / Arrive %s' % (
+                          t['nm'], fmt_hr(t['drive_hr_est']),
+                          fmt_clock(t['etd'], tz_off, tz_label), fmt_clock(t['eta'], tz_off, tz_label)),
+                      size=11, color=PPTX_MUTED, align=PP_ALIGN.CENTER)
         x = x + box_w + gap
+
+    if report.get('return_transits'):
+        total_return_hr = sum(t['drive_hr_est'] for t in report['return_transits'])
+        add_text(s, Inches(0.5), Inches(5.0), prs.slide_width - Inches(1.0), Inches(0.5),
+                  'Return to %s (retrace route): ~%s drive, est. arrival %s' % (
+                      report['sites'][0]['name'], fmt_hr(total_return_hr),
+                      fmt_clock(report['sortie_return_eta'], tz_off, tz_label)),
+                  size=16, bold=True, color=PPTX_ACCENT, align=PP_ALIGN.CENTER)
 
     # -- Per-site detail slides --
     ROW_LABELS = ["", "Conditions", "Temp / Feels (F)", "Wind (kt)", "Sky / Vis", "PM2.5 (ug/m3)",

@@ -117,7 +117,9 @@
         #groundReport .legend { font-size: 11px; color: var(--muted); margin-top: 8px; }
         #groundReport .legend-item { margin-right: 14px; }
         #groundReport .transit { background: #e7f0ea; border-radius: 6px; padding: 8px 16px; margin: 6px 0; font-size: 13px; }
+        #groundReport .transit-return { background: #ece3f0; }
         #groundReport .transit-arrow { display: inline-block; margin-right: 8px; color: var(--accent); font-weight: bold; }
+        #groundReport .gtm-sortie { background: #e7f0ea; color: var(--text); padding: 8px 14px; border-radius: 6px; margin-bottom: 14px; font-size: 13px; font-weight: 600; }
         #groundReport .gtm-footnote { font-size: 11px; color: var(--muted); margin-top: 14px; }
         #groundReport .muted { color: var(--muted); font-size: 11px; }
     </style>
@@ -211,10 +213,15 @@
                         <label>Time zone label</label>
                         <input type="text" id="gtTzLabel" value="MST" style="width:70px;">
                     </div>
+                    <div class="form-field">
+                        <label>Estimated start (local)</label>
+                        <input type="datetime-local" id="gtStartTime" style="width:170px;">
+                    </div>
                     <button class="primary-btn" onclick="buildGroundTeam()">Build Ground Team MEF</button>
                 </div>
                 <div style="font-size:11px; color:#777; margin-top:4px;">
                     Real on-demand RRFS forecast per site (6-hr blocks, out to the RRFS synoptic-cycle limit of ~3.5 days). First build after a model-cycle rollover can take up to ~30-60s while RRFS grids are fetched. PM2.5 and lightning proximity are current observations held flat across the window -- no forecast source for either exists yet.
+                    Estimated start defaults to now; enroute/round-trip times are drive-time estimates between sites only and exclude time spent on station.
                 </div>
             </div>
 
@@ -262,6 +269,21 @@
 let currentSelection = null;
 let lastParams = null; // the exact params used to build the current report
 
+async function parseJsonResponse(r) {
+    // A slow build (cold RRFS cache, etc.) can hit a server/gateway timeout
+    // and get back an HTML error page instead of JSON -- r.json() on that
+    // throws a raw "Unexpected token '<' ... <!DOCTYPE" SyntaxError that's
+    // meaningless to a user. Give a real message instead.
+    const text = await r.text();
+    try {
+        return JSON.parse(text);
+    } catch (e) {
+        throw new Error(r.status === 504
+            ? 'The server took too long to respond (timed out). The build may still be slow on a cold data cache -- try again.'
+            : `Server returned an unexpected response (HTTP ${r.status}).`);
+    }
+}
+
 function tick() {
     document.getElementById('tbUtc').textContent = new Date().toISOString().slice(0,16).replace('T',' ') + 'Z';
 }
@@ -291,6 +313,12 @@ function selectPreset(key) {
         document.getElementById('actionsPanel').style.display = 'none';
         if (document.getElementById('gtSites').children.length === 0) {
             GT_DEFAULT_SITES.forEach(s => addSiteRow(s));
+        }
+        const startEl = document.getElementById('gtStartTime');
+        if (!startEl.value) {
+            const d = new Date();
+            d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+            startEl.value = d.toISOString().slice(0, 16);
         }
         return;
     }
@@ -350,6 +378,7 @@ function gtParams() {
         days: parseInt(document.getElementById('gtDays').value, 10) || 2,
         tz_offset_hours: parseInt(document.getElementById('gtTzOffset').value, 10) || 0,
         tz_label: document.getElementById('gtTzLabel').value.trim() || 'UTC',
+        start_time: document.getElementById('gtStartTime').value || '',
     };
 }
 
@@ -367,7 +396,7 @@ async function buildGroundTeam() {
         const r = await fetch('/CAP_WxCOP/api/mef/groundteam', {
             method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(params)
         });
-        const data = await r.json();
+        const data = await parseJsonResponse(r);
         if (!r.ok) throw new Error(data.error || 'Build failed');
         repDiv.innerHTML = data.html;
         lastGtParams = params;
@@ -383,6 +412,7 @@ function downloadGtPptx() {
     const qs = new URLSearchParams({
         sites: JSON.stringify(lastGtParams.sites), days: lastGtParams.days,
         tz_offset_hours: lastGtParams.tz_offset_hours, tz_label: lastGtParams.tz_label,
+        start_time: lastGtParams.start_time || '',
     });
     window.open(`/CAP_WxCOP/api/mef/groundteam/pptx?${qs}`, '_blank');
 }
@@ -397,7 +427,7 @@ async function requestGtEmail() {
         const r = await fetch('/CAP_WxCOP/api/mef/groundteam/email', {
             method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ ...lastGtParams, email })
         });
-        const data = await r.json();
+        const data = await parseJsonResponse(r);
         if (!r.ok) throw new Error(data.error || 'Send failed');
         resultEl.textContent = `Sent to ${data.to}`;
     } catch (err) {
@@ -479,13 +509,13 @@ async function buildMef() {
             const r = await fetch('/CAP_WxCOP/api/mef/mission', {
                 method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
             });
-            data = await r.json();
+            data = await parseJsonResponse(r);
             if (!r.ok) throw new Error(data.error || 'Build failed');
             lastParams = { _isMission: true, primary, route: routeJson, mission_name: missionName, criteria, ...win };
         } else {
             const qs = new URLSearchParams(win);
             const r = await fetch(`/CAP_WxCOP/api/mef/preset/${currentSelection}?${qs}`);
-            data = await r.json();
+            data = await parseJsonResponse(r);
             if (!r.ok) throw new Error(data.error || 'Build failed');
             lastParams = { preset: currentSelection, ...win };
         }
@@ -525,7 +555,7 @@ async function requestEmail() {
         const r = await fetch('/CAP_WxCOP/api/mef/email-request', {
             method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
         });
-        const data = await r.json();
+        const data = await parseJsonResponse(r);
         if (!r.ok) throw new Error(data.error || 'Send failed');
         resultEl.textContent = `Sent to ${data.to}`;
     } catch (err) {

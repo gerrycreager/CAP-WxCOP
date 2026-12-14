@@ -434,7 +434,15 @@ def _groundteam_params_from_request(args):
     except (TypeError, ValueError):
         tz_offset_hours = -7
     tz_label = (args.get('tz_label') or 'MST').strip() or 'MST'
-    return dict(days=days, step_hours=step_hours, tz_offset_hours=tz_offset_hours, tz_label=tz_label)
+    start_time = None
+    raw_start = (args.get('start_time') or '').strip()
+    if raw_start:
+        try:
+            start_time = datetime.fromisoformat(raw_start)
+        except ValueError:
+            raise ValueError(f'start_time {raw_start!r} is not a valid date/time')
+    return dict(days=days, step_hours=step_hours, tz_offset_hours=tz_offset_hours, tz_label=tz_label,
+                start_time=start_time)
 
 
 @mef_api.route('/api/mef/groundteam', methods=['POST'])
