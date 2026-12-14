@@ -10,8 +10,31 @@ sys.path.insert(0, '/var/www/cap_winds_app')
 from db_config import get_connection
 from datetime import datetime, timedelta
 from flask import Blueprint, jsonify, request
+from scripts.mef_engine import load_criteria
 
 weather_api = Blueprint('weather_api', __name__, url_prefix='/api/weather')
+
+# Wind/gust color tier for the METAR GeoJSON layer, using CAPR 70-10's own
+# MEF go/no-go wind thresholds (same source mef_engine.py uses for release
+# decisions) rather than inventing a new breakpoint set -- see
+# scripts/mef_criteria.toml's [capr7010_afam] wind_max_kt/advisory_wind_ge.
+_WIND_CRIT = load_criteria('capr7010_afam')
+_WIND_ADVISORY_KT = _WIND_CRIT['advisory_wind_ge']   # 20kt: advisory/yellow
+_WIND_NOGO_KT = _WIND_CRIT['wind_max_kt']             # 30kt: no-go/red, incl. gusts
+
+_TIER_HEX = {'GREEN': '#43a047', 'YELLOW': '#fdd835', 'RED': '#e53935', 'UNKNOWN': '#bdbdbd'}
+
+def _wind_color_tier(wind_speed_kts, wind_gust_kts):
+    """GREEN/YELLOW/RED per CAPR 70-10 MEF wind limits, based on the worse
+    of sustained wind or gust. UNKNOWN if neither is reported."""
+    wmax = max([v for v in (wind_speed_kts, wind_gust_kts) if v is not None], default=None)
+    if wmax is None:
+        return 'UNKNOWN'
+    if wmax > _WIND_NOGO_KT:
+        return 'RED'
+    if wmax >= _WIND_ADVISORY_KT:
+        return 'YELLOW'
+    return 'GREEN'
 
 # Used when a caller omits bounds entirely, so a bare URL (no query string,
 # e.g. an ArcGIS Enterprise "add layer from web") still returns something
@@ -219,11 +242,19 @@ def get_recent_metar_geojson():
     if resp.status_code != 200:
         return resp
     payload = resp.get_json()
-    features = [{
-        'type': 'Feature',
-        'geometry': {'type': 'Point', 'coordinates': [m['longitude'], m['latitude']]},
-        'properties': {k: v for k, v in m.items() if k not in ('latitude', 'longitude')},
-    } for m in payload['metars'] if m['latitude'] is not None and m['longitude'] is not None]
+    features = []
+    for m in payload['metars']:
+        if m['latitude'] is None or m['longitude'] is None:
+            continue
+        tier = _wind_color_tier(m['wind_speed_kts'], m['wind_gust_kts'])
+        props = {k: v for k, v in m.items() if k not in ('latitude', 'longitude')}
+        props['wind_color_tier'] = tier
+        props['wind_color_hex'] = _TIER_HEX[tier]
+        features.append({
+            'type': 'Feature',
+            'geometry': {'type': 'Point', 'coordinates': [m['longitude'], m['latitude']]},
+            'properties': props,
+        })
     return jsonify({'type': 'FeatureCollection', 'features': features})
 
 @weather_api.route('/stations', methods=['GET'])
