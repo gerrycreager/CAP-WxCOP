@@ -15,7 +15,7 @@ MAP
   WEB
     METADATA
       "wms_title"           "MRMS MESH Instantaneous Hail"
-      "wms_onlineresource"  "http://209.248.90.253/wms/mrms_mesh"
+      "wms_onlineresource"  "http://wxcop.duckdns.org:8080/wms/mrms_mesh"
       "wms_srs"             "EPSG:4326 EPSG:3857 EPSG:900913"
       "wms_enable_request"  "*"
       "wms_encoding"        "UTF-8"

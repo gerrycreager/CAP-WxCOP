@@ -13,7 +13,7 @@ MAP
   WEB
     METADATA
       "wms_title"           "GOES ABI Clean IR (C13) — Full Disk (GOES-18/West)"
-      "wms_onlineresource"  "http://209.248.90.253/wms/ir_full_west"
+      "wms_onlineresource"  "http://wxcop.duckdns.org:8080/wms/ir_full_west"
       "wms_srs"             "EPSG:4326 EPSG:3857 EPSG:900913"
       "wms_enable_request"  "*"
       "wms_encoding"        "UTF-8"

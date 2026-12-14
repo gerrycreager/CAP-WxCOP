@@ -13,7 +13,7 @@ MAP
   WEB
     METADATA
       "wms_title"           "FAA VFR Sectional Charts"
-      "wms_onlineresource"  "http://209.248.90.253/wms/sectional_vfr"
+      "wms_onlineresource"  "http://wxcop.duckdns.org:8080/wms/sectional_vfr"
       "wms_srs"             "EPSG:3857 EPSG:4326 EPSG:900913"
       "wms_enable_request"  "*"
       "wms_encoding"        "UTF-8"
