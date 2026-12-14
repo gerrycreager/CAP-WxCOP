@@ -13,38 +13,66 @@ from flask import Blueprint, jsonify, request
 
 weather_api = Blueprint('weather_api', __name__, url_prefix='/api/weather')
 
+# Used when a caller omits bounds entirely, so a bare URL (no query string,
+# e.g. an ArcGIS Enterprise "add layer from web") still returns something
+# sane. Existing callers that always pass bounds are unaffected.
+#
+# CAP operates in CONUS, Alaska, Hawaii, Puerto Rico/USVI, and (soon) Guam.
+# Guam/CNMI sit east of the antimeridian (~144-146E) from everywhere else
+# CAP operates (all west of it, -180..-60), so one rectangle can't cover
+# both without swallowing most of the Pacific/Atlantic -- union two
+# envelopes instead: a western-hemisphere one for CONUS/AK/HI/PR, and a
+# small one for Guam/CNMI.
+_DEFAULT_REGIONS = [
+    (-180.0, 13.0, -60.0, 72.0),   # CONUS, Alaska, Hawaii, Puerto Rico/USVI
+    (144.0, 12.0, 147.0, 21.0),    # Guam, CNMI (Saipan/Tinian/Rota)
+]
+
 @weather_api.route('/metar/recent', methods=['GET'])
 def get_recent_metar():
     """Get recent METAR observations within bounding box"""
     try:
         # Get bounding box parameters
         bounds_param = request.args.get('bounds', '')
-        limit = int(request.args.get('limit', 500))
-        
+        limit = min(int(request.args.get('limit', 5000)), 5000)
+
+        regions = None
         if not bounds_param:
-            return jsonify({'error': 'bounds parameter required'}), 400
-            
-        try:
-            bounds = list(map(float, bounds_param.split(',')))
-            if len(bounds) != 4:
-                raise ValueError()
-            west, south, east, north = bounds
-        except (ValueError, TypeError):
-            return jsonify({'error': 'Invalid bounds format. Expected: west,south,east,north'}), 400
-        
-        # Validate bounds
-        if not (-180 <= west <= 180 and -180 <= east <= 180 and 
-                -90 <= south <= 90 and -90 <= north <= 90):
-            return jsonify({'error': 'Bounds out of valid range'}), 400
-            
-        if west >= east or south >= north:
-            return jsonify({'error': 'Invalid bounds: west >= east or south >= north'}), 400
+            regions = _DEFAULT_REGIONS
+            west = south = east = north = None
+        else:
+            try:
+                bounds = list(map(float, bounds_param.split(',')))
+                if len(bounds) != 4:
+                    raise ValueError()
+                west, south, east, north = bounds
+            except (ValueError, TypeError):
+                return jsonify({'error': 'Invalid bounds format. Expected: west,south,east,north'}), 400
+
+            # Validate bounds
+            if not (-180 <= west <= 180 and -180 <= east <= 180 and
+                    -90 <= south <= 90 and -90 <= north <= 90):
+                return jsonify({'error': 'Bounds out of valid range'}), 400
+
+            if west >= east or south >= north:
+                return jsonify({'error': 'Invalid bounds: west >= east or south >= north'}), 400
+
+            regions = [(west, south, east, north)]
 
         conn = get_connection()
         cur = conn.cursor()
-        
+
+        # One or more lat/lon envelopes OR'd together -- a single explicit
+        # bounds param is one envelope; the no-bounds default is two (see
+        # _DEFAULT_REGIONS) since CAP's operating area straddles the
+        # antimeridian (Guam vs. everywhere else).
+        envelope_sql = ' OR '.join(['(ST_Y(m.location) BETWEEN %s AND %s AND ST_X(m.location) BETWEEN %s AND %s)'] * len(regions))
+        envelope_params = []
+        for w, s, e, n in regions:
+            envelope_params.extend([s, n, w, e])
+
         # FINAL CORRECTED QUERY - Using PostGIS ST_Y/ST_X functions for lat/lon
-        query = """
+        query = f"""
             WITH recent_observations AS (
                 SELECT DISTINCT ON (m.station_id)
                     m.station_id,
@@ -66,19 +94,18 @@ def get_recent_metar():
                     a.name as airport_name,
                     a.iso_region as municipality,
                     a.is_military,
-                    CASE 
+                    CASE
                         WHEN a.is_major_hub THEN 'large_airport'
                         WHEN a.longest_runway_ft >= 8000 THEN 'medium_airport'
                         ELSE 'small_airport'
                     END as airport_type
                 FROM observations.metar m
                 LEFT JOIN observations.airports a ON m.station_id = a.station_id
-                WHERE ST_Y(m.location) BETWEEN %s AND %s
-                  AND ST_X(m.location) BETWEEN %s AND %s
+                WHERE ({envelope_sql})
                   AND m.observation_time >= NOW() - INTERVAL '2 hours'
                 ORDER BY m.station_id, m.observation_time DESC
             )
-            SELECT 
+            SELECT
                 station_id,
                 latitude,
                 longitude,
@@ -103,8 +130,8 @@ def get_recent_metar():
             ORDER BY observation_time DESC
             LIMIT %s
         """
-        
-        cur.execute(query, (south, north, west, east, limit))
+
+        cur.execute(query, (*envelope_params, limit))
         rows = cur.fetchall()
         
         metars = []
@@ -169,12 +196,8 @@ def get_recent_metar():
             'metars': metars,
             'latest_observation': latest_obs.isoformat() if latest_obs else None,
             'count': len(metars),
-            'bounds': {
-                'west': west,
-                'south': south, 
-                'east': east,
-                'north': north
-            },
+            'bounds': {'west': west, 'south': south, 'east': east, 'north': north} if west is not None else None,
+            'regions': [{'west': w, 'south': s, 'east': e, 'north': n} for w, s, e, n in regions] if west is None else None,
             'query_time': datetime.utcnow().isoformat()
         })
         
@@ -186,6 +209,22 @@ def get_recent_metar():
             'traceback': traceback.format_exc()
         }
         return jsonify(error_details), 500
+
+@weather_api.route('/metar/recent.geojson', methods=['GET'])
+def get_recent_metar_geojson():
+    """Same data as /metar/recent, reshaped as a GeoJSON FeatureCollection
+    for consumers (e.g. ArcGIS Enterprise) that add a layer from a plain
+    URL rather than calling the JSON API directly."""
+    resp = get_recent_metar()
+    if resp.status_code != 200:
+        return resp
+    payload = resp.get_json()
+    features = [{
+        'type': 'Feature',
+        'geometry': {'type': 'Point', 'coordinates': [m['longitude'], m['latitude']]},
+        'properties': {k: v for k, v in m.items() if k not in ('latitude', 'longitude')},
+    } for m in payload['metars'] if m['latitude'] is not None and m['longitude'] is not None]
+    return jsonify({'type': 'FeatureCollection', 'features': features})
 
 @weather_api.route('/stations', methods=['GET'])
 def get_stations():
