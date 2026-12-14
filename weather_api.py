@@ -36,6 +36,13 @@ def _wind_color_tier(wind_speed_kts, wind_gust_kts):
         return 'YELLOW'
     return 'GREEN'
 
+# Standard FAA flight-category colors -- the one scheme in this codebase
+# that's already identical everywhere it appears (weather_impacts.html's
+# getCategoryColor(), enhanced_weather_map.html, weather_map.html, etc.),
+# unlike the wind tiers above.
+_FLIGHT_CATEGORY_HEX = {'VFR': '#00b300', 'MVFR': '#0099ff', 'IFR': '#cc0000', 'LIFR': '#ff00ff'}
+_FLIGHT_CATEGORY_UNKNOWN_HEX = '#808080'
+
 # Used when a caller omits bounds entirely, so a bare URL (no query string,
 # e.g. an ArcGIS Enterprise "add layer from web") still returns something
 # sane. Existing callers that always pass bounds are unaffected.
@@ -250,6 +257,7 @@ def get_recent_metar_geojson():
         props = {k: v for k, v in m.items() if k not in ('latitude', 'longitude')}
         props['wind_color_tier'] = tier
         props['wind_color_hex'] = _TIER_HEX[tier]
+        props['flight_category_hex'] = _FLIGHT_CATEGORY_HEX.get(m['flight_category'], _FLIGHT_CATEGORY_UNKNOWN_HEX)
         features.append({
             'type': 'Feature',
             'geometry': {'type': 'Point', 'coordinates': [m['longitude'], m['latitude']]},
