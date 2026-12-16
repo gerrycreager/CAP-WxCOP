@@ -205,6 +205,7 @@
     <metadata><title>MRMS Composite Reflectivity</title></metadata>
     <source>composite</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -222,6 +223,7 @@
     <metadata><title>MRMS AzShear 0-2km AGL</title></metadata>
     <source>azshear_low</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -239,6 +241,7 @@
     <metadata><title>MRMS MESH Instantaneous Hail</title></metadata>
     <source>mesh</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -256,6 +259,7 @@
     <metadata><title>MRMS Composite — Alaska</title></metadata>
     <source>composite_alaska</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -273,6 +277,7 @@
     <metadata><title>MRMS Composite — Hawaii</title></metadata>
     <source>composite_hawaii</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -290,6 +295,7 @@
     <metadata><title>MRMS Composite — Caribbean</title></metadata>
     <source>composite_carib</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -307,6 +313,7 @@
     <metadata><title>MRMS Composite — Guam</title></metadata>
     <source>composite_guam</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -324,6 +331,7 @@
     <metadata><title>GOES Water Vapor — CONUS mosaic</title></metadata>
     <source>wv_conus</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -341,6 +349,7 @@
     <metadata><title>GOES Clean IR — CONUS mosaic</title></metadata>
     <source>ir_conus</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -358,6 +367,7 @@
     <metadata><title>GOES-East Water Vapor — Full Disk</title></metadata>
     <source>wv_full_east</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -375,6 +385,7 @@
     <metadata><title>GOES-West Water Vapor — Full Disk</title></metadata>
     <source>wv_full_west</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -392,6 +403,7 @@
     <metadata><title>GOES-East Clean IR — Full Disk</title></metadata>
     <source>ir_full_east</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -409,6 +421,7 @@
     <metadata><title>GOES-West Clean IR — Full Disk</title></metadata>
     <source>ir_full_west</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -426,6 +439,7 @@
     <metadata><title>GOES-18/West Total Precipitable Water — CONUS</title></metadata>
     <source>tpw_conus_west</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -443,6 +457,7 @@
     <metadata><title>GOES-19/East Total Precipitable Water — CONUS</title></metadata>
     <source>tpw_conus_east</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -460,6 +475,7 @@
     <metadata><title>GOES-18/West Total Precipitable Water — Full Disk</title></metadata>
     <source>tpw_full_west</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -477,6 +493,7 @@
     <metadata><title>GOES-19/East Total Precipitable Water — Full Disk</title></metadata>
     <source>tpw_full_east</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -494,6 +511,7 @@
     <metadata><title>GOES-18/West Total Precipitable Water — Mesoscale</title></metadata>
     <source>tpw_meso_west</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -511,6 +529,7 @@
     <metadata><title>GOES-19/East Total Precipitable Water — Mesoscale</title></metadata>
     <source>tpw_meso_east</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -528,6 +547,7 @@
     <metadata><title>HRRR near-surface smoke (MASSDEN) — PM2.5-equivalent</title></metadata>
     <source>hrrr_smoke</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
@@ -558,6 +578,7 @@
     <metadata><title>FAA VFR Sectional Charts</title></metadata>
     <source>sectional_vfr</source>
     <cache>disk</cache>
+    <metatile>4 4</metatile>
     <format>PNG</format>
     <grid>WGS84</grid>
     <grid>GoogleMapsCompatible</grid>
