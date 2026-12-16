@@ -566,7 +566,7 @@
        /var/www/cap_winds_app/data/sectionals/README.md -->
 
   <source name="sectional_vfr" type="wms">
-    <http><url>http://127.0.0.1:8080/wms/sectional_vfr?</url></http>
+    <http><url>http://127.0.0.1:8080/wms/sectional_vfr?map=/var/www/mapserver/mapfiles/sectional_vfr.map&amp;</url></http>
     <getmap><params>
       <FORMAT>image/png</FORMAT>
       <LAYERS>sectional_vfr</LAYERS>

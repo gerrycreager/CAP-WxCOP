@@ -36,7 +36,10 @@ MAP
     NAME "lightning"
     TYPE RASTER
     STATUS ON
-    DATA "/var/www/mapserver/cache/lightning_current.tif"
+    VALIDATION
+      "data_path" "^/var/www/mapserver/cache/(lightning/lightning_[0-9]{8}-[0-9]{6}\.(tif|grib2)|lightning_current\.(tif|grib2))$"
+    END
+    DATA "%data_path%"
 
     PROJECTION
       "init=epsg:4326"

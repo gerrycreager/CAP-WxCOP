@@ -36,7 +36,10 @@ MAP
     NAME "mesh"
     TYPE RASTER
     STATUS ON
-    DATA "/var/www/mapserver/cache/mesh_current.tif"
+    VALIDATION
+      "data_path" "^/var/www/mapserver/cache/(mesh/mesh_[0-9]{8}-[0-9]{6}\.(tif|grib2)|mesh_current\.(tif|grib2))$"
+    END
+    DATA "%data_path%"
 
     PROJECTION
       "init=epsg:4326"

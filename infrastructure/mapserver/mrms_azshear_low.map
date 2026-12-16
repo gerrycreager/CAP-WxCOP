@@ -36,7 +36,10 @@ MAP
     NAME "azshear_low"
     TYPE RASTER
     STATUS ON
-    DATA "/var/www/mapserver/cache/azshear_low_current.tif"
+    VALIDATION
+      "data_path" "^/var/www/mapserver/cache/(azshear_low/azshear_low_[0-9]{8}-[0-9]{6}\.(tif|grib2)|azshear_low_current\.(tif|grib2))$"
+    END
+    DATA "%data_path%"
 
     PROJECTION
       "init=epsg:4326"

@@ -16,20 +16,23 @@ Endpoints:
 Author: CAP WxCOP
 """
 
-import os
 import re
-import subprocess
-import tempfile
 import datetime
+import requests
 from pathlib import Path
 from flask import Blueprint, request, jsonify, Response, abort
 
 mrms_wms_bp = Blueprint('mrms_wms', __name__)
 
-CACHE_DIR   = Path('/var/www/mapserver/cache')
-MAPFILE_DIR = Path('/var/www/mapserver/mapfiles')
-MS_CONFIG   = '/var/www/mapserver/mapserver.conf'
-MAPSERV_BIN = '/usr/bin/mapserv'
+CACHE_DIR = Path('/var/www/mapserver/cache')
+
+# MapServer runs behind mod_fcgid on this vhost (see infrastructure/apache/
+# mapserver.conf) -- a persistent worker pool instead of a fresh mapserv
+# fork/exec per request. Each mrms_*.map uses MapServer's Runtime
+# Substitution feature (%data_path%, validated server-side against a
+# per-product regex) so the same static mapfile serves any cached frame;
+# this module's only job is resolving product+ts to the real file path.
+MAPSERV_FCGI_BASE = 'http://127.0.0.1:8080'
 
 # Product → mapfile template and WMS layer name
 PRODUCT_CONFIG = {
@@ -70,32 +73,6 @@ def get_cache_path(product: str, ts: str | None) -> Path | None:
         if current.exists():
             return current
     return None
-
-
-def make_temp_mapfile(base_mapfile: Path, data_path: Path) -> str:
-    """
-    Write a temp mapfile identical to base but with DATA pointing at data_path.
-    Returns the temp file path. Caller must delete it.
-    """
-    with open(base_mapfile) as f:
-        content = f.read()
-
-    # Replace the DATA line
-    prod_dir_str = str(CACHE_DIR / base_mapfile.stem.replace('mrms_', ''))
-    # Match DATA "/var/www/mapserver/cache/..." line
-    content = re.sub(
-        r'DATA\s+"[^"]*"',
-        f'DATA "{data_path}"',
-        content
-    )
-
-    tmp = tempfile.NamedTemporaryFile(
-        mode='w', suffix='.map', dir='/tmp',
-        prefix='mrms_tmp_', delete=False
-    )
-    tmp.write(content)
-    tmp.close()
-    return tmp.name
 
 
 @mrms_wms_bp.route('/api/mrms/frames')
@@ -202,61 +179,32 @@ def mrms_wms():
     wms_params.setdefault('STYLES', '')
     wms_params['LAYERS'] = cfg['layer']
 
-    query_string = '&'.join(f'{k}={v}' for k, v in wms_params.items())
+    # map= selects which mapfile mapserv loads (validated against
+    # MS_MAP_PATTERN in /var/www/mapserver/mapserver.conf); data_path is
+    # that mapfile's own Runtime Substitution value (validated again against
+    # its own data_path_validation_pattern). Both are built from our own
+    # PRODUCT_CONFIG / get_cache_path() resolution, never a raw client value.
+    wms_params['map'] = f"/var/www/mapserver/mapfiles/{cfg['mapfile']}"
+    wms_params['data_path'] = str(data_path)
 
-    # Write temp mapfile with correct DATA path
-    base_mapfile = MAPFILE_DIR / cfg['mapfile']
-    tmp_mapfile  = make_temp_mapfile(base_mapfile, data_path)
+    endpoint = f'{MAPSERV_FCGI_BASE}/wms/mrms_{product}'
 
     try:
-        env = os.environ.copy()
-        env['MAPSERVER_CONFIG_FILE'] = MS_CONFIG
-        env['MS_MAPFILE']            = tmp_mapfile
-        env['QUERY_STRING']          = query_string
-        env['REQUEST_METHOD']        = 'GET'
+        resp = requests.get(endpoint, params=wms_params, timeout=30)
 
-        result = subprocess.run(
-            [MAPSERV_BIN, '-nh'],
-            env=env,
-            capture_output=True,
-            timeout=30
-        )
-
-        output = result.stdout
-        # Parse CGI headers from output
-        # MapServer output: headers\r\n\r\nbody
-        if b'\r\n\r\n' in output:
-            header_part, body = output.split(b'\r\n\r\n', 1)
-        elif b'\n\n' in output:
-            header_part, body = output.split(b'\n\n', 1)
-        else:
-            header_part, body = b'', output
-
-        # Extract Content-Type
-        content_type = 'image/png'
-        for line in header_part.decode('utf-8', errors='ignore').splitlines():
-            if line.lower().startswith('content-type:'):
-                content_type = line.split(':', 1)[1].strip()
-                break
-
-        # Add CORS header for cross-origin Leaflet requests
+        content_type = resp.headers.get('Content-Type', 'image/png')
         headers = {
             'Content-Type': content_type,
             'Access-Control-Allow-Origin': '*',
             'Cache-Control': 'max-age=120',
         }
 
-        return Response(body, headers=headers)
+        return Response(resp.content, status=resp.status_code, headers=headers)
 
-    except subprocess.TimeoutExpired:
+    except requests.exceptions.Timeout:
         abort(504)
-    except Exception as e:
-        abort(500)
-    finally:
-        try:
-            os.unlink(tmp_mapfile)
-        except Exception:
-            pass
+    except requests.exceptions.RequestException:
+        abort(502)
 
 
 def register(app):
