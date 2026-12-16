@@ -52,7 +52,24 @@ MAPCACHE_DIMS_DB = Path('/var/cache/mapcache/dims.sqlite')
 # frame lands so they're already warm by the time anyone looks.
 MAPCACHE_SEED_BIN    = '/usr/bin/mapcache_seed'
 MAPCACHE_CONFIG      = '/etc/mapcache.xml'
-MAPCACHE_SEED_ZOOM   = '3,6'   # covers the default CONUS view (z5) +/- one zoom step
+# '3,6' covers the default CONUS view (z5) +/- one zoom step.
+#
+# Tried extending to z8 on 2026-12-16 (z8 matches the native-resolution
+# ceiling already established for this same ~1km MRMS grid by the
+# mrms_tile_renderer.py composite fix, commit 3244ae0, max_zoom_conus) --
+# first for all three CONUS products uniformly, then (after that stretched
+# the sequential update loop from a steady ~2min to 5+ min) for 'composite'
+# alone. Even composite-only still blew the loop out to 5+ min. PRODUCTS is
+# a single for-loop with no cross-product parallelism, so any slower seed
+# call delays every product after it; r815 is known I/O-bound, not
+# CPU-bound (see project_mrms_composite_render_r815_attempt), which likely
+# explains why even one product's deeper seed call compounded this badly.
+# Reverted to '3,6' for everyone -- a real cadence regression outweighs the
+# benefit of pre-warming a couple of extra zoom levels. Don't re-attempt
+# this without first either (a) moving seeding off the main update loop
+# (e.g. a separate process/thread per product) or (b) addressing r815's
+# I/O bottleneck.
+MAPCACHE_SEED_ZOOM   = '3,6'
 MAPCACHE_SEED_THREADS = '4'
 MAPCACHE_SEED_TIMEOUT = 60     # seconds -- must not block the next 2-min cycle
 # EPSG:3857 extents matching each product's mapfile EXTENT (lon/lat), converted
