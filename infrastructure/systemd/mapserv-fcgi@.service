@@ -1,0 +1,23 @@
+[Unit]
+Description=MapServer FastCGI worker %i (for mod_proxy_fcgi, not mod_fcgid)
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+RuntimeDirectory=mapserv-fcgi
+RuntimeDirectoryMode=0750
+Environment=MAPSERVER_CONFIG_FILE=/var/www/mapserver/mapserver.conf
+ExecStartPre=/bin/rm -f /run/mapserv-fcgi/mapserv-%i.sock
+# -n: stay in foreground so systemd supervises this exact process (one
+# worker per socket/instance, instead of spawn-fcgi's own -F pool forking,
+# which doesn't work in -n mode and isn't individually supervised anyway --
+# this way a single worker crashing gets restarted on its own by systemd
+# within RestartSec, with zero effect on the other 3 or on Apache.
+ExecStart=/usr/bin/spawn-fcgi -s /run/mapserv-fcgi/mapserv-%i.sock -M 0660 -n -- /usr/bin/mapserv
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
