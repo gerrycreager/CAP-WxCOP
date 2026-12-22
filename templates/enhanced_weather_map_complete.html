@@ -5029,11 +5029,22 @@
             'wv': 'wv_conus'
         };
         function isOwnProduct(key) { return OWN_SAT_PRODUCTS.hasOwnProperty(key); }
+        // key -> full-disk east/west tilesets, shown as a lower-zIndex backdrop
+        // behind the CONUS mosaic above -- without this, panning out to
+        // AK/HI/PR/Guam just showed blank tiles past the CONUS mosaic's own
+        // footprint (CAP's operating area isn't CONUS-only). CONUS keeps its
+        // higher-res/higher-cadence mosaic on top for the core service area;
+        // full-disk only fills in what's outside it.
+        var FULL_DISK_PRODUCTS = {
+            'ir': ['ir_full_east', 'ir_full_west'],
+            'wv': ['wv_full_east', 'wv_full_west']
+        };
 
         /* ── State ──────────────────────────────────────────────────────────── */
         var satLayer       = null;    /* current single live layer (non-animate mode) */
         var satFrameLayers = [];      /* preloaded WMS layers for animation */
         var satFrameTimes  = [];      /* ISO8601 timestamp strings */
+        var satFullLayers  = [];      /* full-disk east/west backdrop layers (latest frame only, not animated) */
         var satCurrent     = -1;
         var satPlaying     = false;
         var satPlayTimer   = null;
@@ -5170,6 +5181,37 @@
             return L.tileLayer.wms(NOWCOAST_WMS, params);
         }
 
+        /* ── Full-disk east/west backdrop -- always shows just the latest
+           frame (not animated) regardless of single/animated mode above,
+           since syncing 3 independently-cadenced timelines isn't worth it
+           for a backdrop layer whose whole job is to fill in AK/HI/PR/Guam
+           around the edges of the CONUS mosaic. ─────────────────────────── */
+        function removeFullDiskBackground() {
+            var map = getMap();
+            satFullLayers.forEach(function(l) { if (map) map.removeLayer(l); });
+            satFullLayers = [];
+        }
+        function loadFullDiskBackground(key) {
+            removeFullDiskBackground();
+            var map = getMap();
+            var prods = FULL_DISK_PRODUCTS[key];
+            if (!map || !prods) return;
+            prods.forEach(function(product) {
+                fetchOwnSatTimes(product, 1, function(times) {
+                    if (getKey() !== key) return; // user switched product mid-fetch
+                    var last = (times && times.length) ? times[times.length - 1] : null;
+                    var url = mapcacheTileUrl(product, last);
+                    var l = L.tileLayer(url, {
+                        opacity: getOpacity(), zIndex: SAT_ZINDEX - 1,
+                        attribution: 'GOES ABI full disk &copy; NOAA/NESDIS',
+                        errorTileUrl: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+                    });
+                    l.addTo(map);
+                    satFullLayers.push(l);
+                });
+            });
+        }
+
         /* ── Single-frame (non-animated) load ──────────────────────────────── */
         function loadSat() {
             var map = getMap(); if (!map) return;
@@ -5177,6 +5219,7 @@
             var statusEl = document.getElementById('satStatus');
             if (statusEl) statusEl.textContent = 'Loading\u2026';
             if (satLayer) { map.removeLayer(satLayer); satLayer = null; }
+            loadFullDiskBackground(key);
 
             if (isOwnProduct(key)) {
                 // Fetch the real latest frame ts rather than omitting it --
@@ -5211,6 +5254,7 @@
         function removeSat() {
             var map = getMap();
             if (satLayer && map) { map.removeLayer(satLayer); satLayer = null; }
+            removeFullDiskBackground();
             var statusEl = document.getElementById('satStatus');
             if (statusEl) statusEl.textContent = '';
         }
@@ -5395,9 +5439,12 @@
                 if (bar) bar.classList.remove('active');
             }
 
-            /* Reload single live frame */
+            /* Reload single live frame (this also reloads the full-disk
+               backdrop); if satellite's being turned off entirely, drop the
+               backdrop too instead of leaving it live with the toggle off. */
             var tog = document.getElementById('satToggle');
             if (tog && tog.checked) loadSat();
+            else removeFullDiskBackground();
         }
 
         /* ── Load satellite animation ───────────────────────────────────────── */
@@ -5410,6 +5457,7 @@
 
             /* Remove existing single layer */
             if (satLayer) { map.removeLayer(satLayer); satLayer = null; }
+            loadFullDiskBackground(key);
 
             function onTimes(times) {
                 if (!times || times.length === 0) {
@@ -5601,12 +5649,13 @@
                     var pct = parseInt(this.value);
                     if (satOpVal) satOpVal.textContent = pct + '%';
                     window._satOpacity = pct / 100;
-                    /* Apply to whichever layer is active */
+                    /* Apply to whichever layer is active, plus the full-disk backdrop */
                     if (satActive && satCurrent >= 0 && satFrameLayers[satCurrent]) {
                         satFrameLayers[satCurrent].setOpacity(pct / 100);
                     } else if (satLayer) {
                         satLayer.setOpacity(pct / 100);
                     }
+                    satFullLayers.forEach(function(l) { l.setOpacity(pct / 100); });
                 });
             }
         });
