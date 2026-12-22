@@ -903,6 +903,155 @@ def get_active_pressure_centers():
         return jsonify({'error': str(e)}), 500
 
 
+# ── WPC Coded Surface Bulletin (CODSUS, ASUS02 KWBC) -- current analysis ─
+# Distinct from the /fronts/active + /pressure-centers/active routes above
+# (which serve WPC's Day 1/2/3 *forecast* chart, ArcGIS-sourced, whole
+# layer snapshot) -- this is the live 0.1 deg CURRENT surface analysis,
+# decoded from the actual coded text bulletin by
+# scripts/ingest_codsus_fronts.py (observations.sfc_analysis_* tables).
+# feature_type/center_type vocabularies match exactly (cold/warm/
+# stationary/occluded/trough, high/low), so FRONT_COLORS/FRONT_LABELS/
+# CENTER_COLORS/CENTER_LABELS above are reused as-is.
+
+def _latest_sfc_analysis_bulletin(cur):
+    cur.execute("""
+        SELECT id, valid_time FROM observations.sfc_analysis_bulletins
+        ORDER BY valid_time DESC LIMIT 1
+    """)
+    return cur.fetchone()
+
+
+@weather_enhanced_api.route('/sfc-analysis/fronts', methods=['GET'])
+def get_sfc_analysis_fronts():
+    """
+    Return the most recent CODSUS (ASUS02 KWBC) bulletin's front/trough
+    lines as GeoJSON FeatureCollection. Unlike /fronts/active this has no
+    `day` param -- CODSUS carries only the current analysis, not a Day
+    1/2/3 forecast.
+    """
+    try:
+        conn = get_connection()
+        cur = conn.cursor()
+
+        bulletin = _latest_sfc_analysis_bulletin(cur)
+        if not bulletin:
+            cur.close()
+            conn.close()
+            return jsonify({
+                'type': 'FeatureCollection', 'features': [], 'count': 0,
+                'valid_time': None, 'generated_at': datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+                'source': 'NWS/WPC CODSUS (ASUS02 KWBC, 0.1 deg)',
+            })
+        bulletin_id, valid_time = bulletin
+
+        cur.execute("""
+            SELECT feature_type, raw_label, intensity, vertex_count,
+                   ST_AsGeoJSON(geom) AS geom_json
+            FROM observations.sfc_analysis_fronts
+            WHERE bulletin_id = %s
+            ORDER BY feature_type
+        """, (bulletin_id,))
+        rows = cur.fetchall()
+        cur.close()
+        conn.close()
+
+        features = []
+        for feature_type, raw_label, intensity, vertex_count, geom_json in rows:
+            if not geom_json:
+                continue
+            ftype = feature_type or 'unknown'
+            features.append({
+                'type': 'Feature',
+                'geometry': json.loads(geom_json),
+                'properties': {
+                    'front_type':   ftype,
+                    'raw_label':    raw_label,
+                    'intensity':    intensity,
+                    'vertex_count': vertex_count,
+                    'color':        FRONT_COLORS.get(ftype, '#AAAAAA'),
+                    'label':        FRONT_LABELS.get(ftype, ftype.title()),
+                    'valid_text':   'Valid ' + valid_time.strftime('%d/%H%MZ'),
+                }
+            })
+
+        return jsonify({
+            'type':         'FeatureCollection',
+            'features':     features,
+            'count':        len(features),
+            'bulletin_id':  bulletin_id,
+            'valid_time':   valid_time.strftime('%Y-%m-%dT%H:%M:%SZ'),
+            'generated_at': datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+            'source':       'NWS/WPC CODSUS (ASUS02 KWBC, 0.1 deg)',
+        })
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@weather_enhanced_api.route('/sfc-analysis/pressure-centers', methods=['GET'])
+def get_sfc_analysis_pressure_centers():
+    """
+    Return the most recent CODSUS bulletin's high/low pressure centers as
+    GeoJSON FeatureCollection. Unlike /pressure-centers/active, this DOES
+    carry a real central pressure value (pressure_mb) -- CODSUS encodes it
+    directly, unlike the ArcGIS forecast-chart source.
+    """
+    try:
+        conn = get_connection()
+        cur = conn.cursor()
+
+        bulletin = _latest_sfc_analysis_bulletin(cur)
+        if not bulletin:
+            cur.close()
+            conn.close()
+            return jsonify({
+                'type': 'FeatureCollection', 'features': [], 'count': 0,
+                'valid_time': None, 'generated_at': datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+                'source': 'NWS/WPC CODSUS (ASUS02 KWBC, 0.1 deg)',
+            })
+        bulletin_id, valid_time = bulletin
+
+        cur.execute("""
+            SELECT center_type, pressure_mb, ST_AsGeoJSON(geom) AS geom_json
+            FROM observations.sfc_analysis_pressure_centers
+            WHERE bulletin_id = %s
+            ORDER BY center_type
+        """, (bulletin_id,))
+        rows = cur.fetchall()
+        cur.close()
+        conn.close()
+
+        features = []
+        for center_type, pressure_mb, geom_json in rows:
+            if not geom_json:
+                continue
+            ctype = center_type or 'unknown'
+            features.append({
+                'type': 'Feature',
+                'geometry': json.loads(geom_json),
+                'properties': {
+                    'center_type':  ctype,
+                    'pressure_mb':  pressure_mb,
+                    'color':        CENTER_COLORS.get(ctype, '#AAAAAA'),
+                    'label':        CENTER_LABELS.get(ctype, ctype.title()),
+                    'valid_text':   str(pressure_mb) + ' mb -- Valid ' + valid_time.strftime('%d/%H%MZ'),
+                }
+            })
+
+        return jsonify({
+            'type':         'FeatureCollection',
+            'features':     features,
+            'count':        len(features),
+            'bulletin_id':  bulletin_id,
+            'valid_time':   valid_time.strftime('%Y-%m-%dT%H:%M:%SZ'),
+            'generated_at': datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+            'source':       'NWS/WPC CODSUS (ASUS02 KWBC, 0.1 deg)',
+        })
+
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 # ── NHC Current Tropical Cyclones ───────────────────────────────────────
 STORM_CATEGORY_COLORS = {
     'D': '#FFFFFF',  # Tropical Depression

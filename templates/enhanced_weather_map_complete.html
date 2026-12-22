@@ -282,6 +282,25 @@
         #tropicalLegend .tc-row { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
         #tropicalLegend .tc-swatch { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0;
                                border: 1px solid rgba(255,255,255,0.4); }
+        #sfcAnalysisLegend {
+            display: none; position: fixed;
+            top: 600px; left: 10px;
+            background: rgba(20,30,20,0.92);
+            border: 1px solid #4a9c6f;
+            border-radius: 4px; padding: 6px 10px;
+            z-index: 1050; font-size: 11px;
+            color: #eee; min-width: 160px;
+            max-width: 220px;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+        }
+        #sfcAnalysisLegend.visible { display: block; }
+        #sfcAnalysisLegend .sa-title { font-weight: 700; font-size: 10px; color: #8cf;
+                               text-transform: uppercase; letter-spacing: 0.05em;
+                               margin-bottom: 5px; border-bottom: 1px solid #4a9c6f;
+                               padding-bottom: 3px; }
+        #sfcAnalysisLegend .sa-valid { font-size: 10px; color: #9c9; margin-bottom: 4px; }
+        #sfcAnalysisLegend .sa-row { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+        #sfcAnalysisLegend .sa-swatch { width: 18px; height: 3px; flex-shrink: 0; }
         #glmLegend .gl-title { font-weight: 700; font-size: 10px; color: #111;
                                text-transform: uppercase; letter-spacing: 0.05em;
                                margin-bottom: 4px; border-bottom: 1px solid #ccc; padding-bottom: 3px; }
@@ -607,6 +626,7 @@
         <label class="checkbox-label"><input type="checkbox" id="glmToggle"> GLM Lightning</label>
         <label class="checkbox-label"><input type="checkbox" id="wwaToggle"> NWS Watches/Warnings</label>
         <label class="checkbox-label"><input type="checkbox" id="wpcFrontsToggle"> WPC Surface Depiction</label>
+        <label class="checkbox-label"><input type="checkbox" id="sfcAnalysisToggle"> Surface Analysis (Current)</label>
         <label class="checkbox-label"><input type="checkbox" id="tropicalToggle"> Tropical Cyclones</label>
 
         <div class="divider"></div>
@@ -915,7 +935,7 @@
         // Tier 5 lowered 12 -> 10 on 2026-09-22 at Gerry's request ("more
         // airports visible at Zoom 10 than are there") -- the comment
         // already said z10+ but the code had drifted to 12.
-        var TIER_MIN_ZOOM = { 0: 0, 1: 0, 2: 3, 3: 3, 4: 7, 5: 10 };
+        var TIER_MIN_ZOOM = { 1: 0, 2: 3, 3: 3, 4: 7, 5: 10 };
 
         // No-METAR symbol zoom thresholds
         var NO_METAR_SYM_ZOOM = { mil: 3, civ: 8 };  // civ lowered 12 -> 9 -> 8 on 2026-09-20 at Gerry's request (observed KSER needing zoom 10 at the civ:9 setting) -- needed to see no-METAR civil fields at a wider (regional, not just close-in) zoom for TDY-area planning
@@ -1059,30 +1079,6 @@
             'KTPA': 2, 'KPDX': 2, 'KHON': 2
         };
 
-        // Tier 0: guaranteed-visible override, added 2026-09-22 at Gerry's
-        // request ("I need to see those this week at Zoom 9+") after KSER
-        // stayed hidden despite the relevant tier checkboxes being on --
-        // rather than keep chasing generic runway-length-tier/zoom
-        // interactions per airport, these specific MEF-development
-        // airports (the KBAK cluster from project_mission_taf_kbak_cluster
-        // memory) always show at z0+, bypassing BOTH the tier checkboxes
-        // AND runway-based classification entirely. Checked first, before
-        // airportTiers/military/runway resolution, in both addMarker() and
-        // addNoMetarMarker().
-        var MEF_PRIORITY_AIRPORTS = {
-            'KBAK': 1, 'KOVO': 1, 'KMQJ': 1, 'KSER': 1, 'KBFR': 1,
-            'KGEZ': 1, 'KI34': 1, 'KHLB': 1, 'KCEV': 1
-        };
-        // Fixed bounding box covering all 9 (west,south,east,north; small
-        // padding around their real coordinates) -- used to fetch these
-        // regardless of the user's current map viewport. Tier 0 alone
-        // only controls DISPLAY of already-loaded markers; both
-        // /metar/recent and /no-metar-airports are scoped to the CURRENT
-        // viewport bounds (found live 2026-09-22: Gerry only saw 4 of the
-        // 9 -- the ones that happened to fall inside his current pan/zoom
-        // -- because the rest were never fetched at all, not a display bug).
-        var MEF_PRIORITY_BOUNDS = '-86.55,38.74,-85.03,39.94';
-
         // Resolve runway-based tier for a METAR/airport object.
         // Returns tier 3/4/5 based on longest_runway_ft; defaults to 3 if unknown.
         function runwayTier(obj) {
@@ -1094,9 +1090,9 @@
         }
 
         // Same tier scheme as runwayTier(), for the NASR airports/heliports
-        // overlay (loadNasr() below) -- reuses the SAME MEF_PRIORITY_AIRPORTS/
-        // airportTiers/tier-checkbox machinery as the primary METAR marker
-        // layer, so "Small Airfields" etc. filters both consistently. Added
+        // overlay (loadNasr() below) -- reuses the SAME airportTiers/
+        // tier-checkbox machinery as the primary METAR marker layer, so
+        // "Small Airfields" etc. filters both consistently. Added
         // 2026-11-23: at CONUS zoom, NASR's ~19k airports+heliports (vs. the
         // few hundred METAR stations the primary layer deals with) swamped
         // the map with no filtering at all. Unlike runwayTier()'s "unknown
@@ -1107,7 +1103,6 @@
         // not by data gap) -- defaults to small (5) instead, since
         // "regional" would otherwise still clutter the CONUS view by default.
         function nasrAirportTier(a) {
-            if (a.icao_id && MEF_PRIORITY_AIRPORTS[a.icao_id] === 1) return 0;
             if (/^(MA|MN|MR|CG)$/.test(a.ownership || '')) return 1;
             if (a.icao_id && airportTiers[a.icao_id]) return airportTiers[a.icao_id];
             if (a.site_type === 'H') return 5;
@@ -1127,8 +1122,7 @@
             var showRegional = document.getElementById('showRegional').checked;
             var showLocal    = document.getElementById('showLocal').checked;
             var showSmall    = document.getElementById('showSmall').checked;
-            var toggleOn = (tier === 0) ||
-                           (tier === 1 && showMilitary) ||
+            var toggleOn = (tier === 1 && showMilitary) ||
                            (tier === 2 && showHubs)     ||
                            (tier === 3 && showRegional) ||
                            (tier === 4 && showLocal)    ||
@@ -1453,10 +1447,7 @@
 
             metatMarkers.forEach(function(marker) {
                 var tier = marker.options.airportTier;
-                // Tier 0 (MEF-priority override) always shows, bypassing
-                // every checkbox -- see MEF_PRIORITY_AIRPORTS.
-                var toggleOn = (tier === 0) ||
-                               (tier === 1 && showMilitary) ||
+                var toggleOn = (tier === 1 && showMilitary) ||
                                (tier === 2 && showHubs)     ||
                                (tier === 3 && showRegional) ||
                                (tier === 4 && showLocal)    ||
@@ -1484,29 +1475,16 @@
             var bounds       = map.getBounds();
             noMetarMarkers.forEach(function(m) {
                 var tier = m.options.airportTier;
-                // Tier 0 (MEF-priority override) always shows, bypassing
-                // every checkbox -- including the master showNoMetar toggle
-                // itself, not just the per-tier ones below (found live
-                // 2026-09-22: this early-return used to gate tier 0 too,
-                // silently hiding the 4 MEF-priority airports that have no
-                // METAR reporting whenever showNoMetar was off, which it is
-                // by default) -- and the mil/civ zoom threshold below -- see
-                // MEF_PRIORITY_AIRPORTS.
-                if (!showNoMetar && tier !== 0) { if (m._map) map.removeLayer(m); return; }
+                if (!showNoMetar) { if (m._map) map.removeLayer(m); return; }
                 var pos      = m.getLatLng();
                 var inBounds = bounds.contains(pos);
-                var toggleOn = (tier === 0) ||
-                               (tier === 1 && showMilitary) ||
+                var toggleOn = (tier === 1 && showMilitary) ||
                                (tier === 2 && showHubs)     ||
                                (tier === 3 && showRegional) ||
                                (tier === 4 && showLocal)    ||
                                (tier === 5 && showSmall);
-                var minZ     = (tier === 0) ? 0 : (m._noMetarMilitary ? NO_METAR_SYM_ZOOM.mil : NO_METAR_SYM_ZOOM.civ);
-                // Tier 0 also bypasses the viewport-bounds check below --
-                // otherwise an MEF-priority airport far from the current
-                // pan position (e.g. zoomed in tight on just one of the
-                // 9) gets hidden even with toggleOn/minZ both satisfied.
-                if ((inBounds || tier === 0) && toggleOn && zoom >= minZ) {
+                var minZ     = m._noMetarMilitary ? NO_METAR_SYM_ZOOM.mil : NO_METAR_SYM_ZOOM.civ;
+                if (inBounds && toggleOn && zoom >= minZ) {
                     if (!m._map) m.addTo(map);
                 } else {
                     if (m._map) map.removeLayer(m);
@@ -1591,8 +1569,7 @@
                       'box-shadow:0 0 3px rgba(0,0,0,0.4);"></div>',
                 iconSize: [12, 12], iconAnchor: [6, 6]
             });
-            var tier   = MEF_PRIORITY_AIRPORTS[airport.station_id] === 1 ? 0 :
-                        (airport.is_military ? 1 : runwayTier(airport));
+            var tier   = airport.is_military ? 1 : runwayTier(airport);
             var rnwy   = airport.longest_runway_ft
                 ? (Math.round(airport.longest_runway_ft / 100) * 100 + ' ft') : 'unknown';
             var marker = L.marker([lat, lon], { icon: icon, airportTier: tier });
@@ -1683,10 +1660,9 @@
 
         function addMarker(metar) {
             var color = getCategoryColor(metar.flight_category);
-            // MEF-priority override first, then hub list/military flag, then runway length
-            var tier = MEF_PRIORITY_AIRPORTS[metar.station_id] === 1 ? 0 :
-                       (airportTiers[metar.station_id] ||
-                       (metar.is_military === true || metar.military === true ? 1 : null));
+            // Hub list/military flag first, then runway length
+            var tier = airportTiers[metar.station_id] ||
+                       (metar.is_military === true || metar.military === true ? 1 : null);
             if (tier === null || tier === undefined) tier = runwayTier(metar);
 
             var marker = L.marker([metar.latitude, metar.longitude], {
@@ -1985,15 +1961,10 @@
         }
 
         function loadNoMetarAirports() {
-            // NOTE (corrected 2026-09-22): this comment previously claimed
-            // "fixed CONUS bounds" but the code below always used the
-            // CURRENT viewport (map.getBounds()) -- genuinely dynamic, not
-            // fixed. That mismatch is exactly why MEF-priority airports
-            // outside the current view were silently never fetched; see
-            // loadMefPriorityAirports() for the actual fixed-bounds fetch
-            // those 9 airports need. Returns the fetch promise so callers
-            // (loadWeatherData()) can chain work that must run after this
-            // resolves, since it rebuilds noMetarMarkers/noMetarAirports.
+            // Uses the current viewport (map.getBounds()), not a fixed
+            // area. Returns the fetch promise so callers (loadWeatherData())
+            // can chain work that must run after this resolves, since it
+            // rebuilds noMetarMarkers/noMetarAirports.
             var _b = map.getBounds();
             var bounds = _b.getWest().toFixed(2)+','+_b.getSouth().toFixed(2)+','+_b.getEast().toFixed(2)+','+_b.getNorth().toFixed(2);
             return fetch('/CAP_WxCOP/api/weather/no-metar-airports?bounds=' + bounds + '&limit=5000')
@@ -2005,21 +1976,9 @@
                         var metatIds = new Set(currentMetars.map(function(m) { return m.station_id; }));
                         var fresh    = data.airports.filter(function(a) { return !metatIds.has(a.station_id); });
                         noMetarAirports = fresh;
-                        // Tier 0 (MEF-priority) markers must always be
-                        // created, even if showNoMetar is off -- found live
-                        // 2026-09-22: when an MEF airport happened to fall
-                        // inside this fetch's (often huge, e.g. zoomed-out)
-                        // viewport, it landed in noMetarAirports here
-                        // without ever getting a marker, since marker
-                        // creation used to be fully gated behind
-                        // showNoMetar. loadMefPriorityAirports()'s own
-                        // dedupe then saw it as "already present" and
-                        // skipped it too -- invisible either way despite
-                        // updateNoMetarSymbols()'s tier-0 bypass, because
-                        // there was no marker object for it to show.
                         var showNoMetarChecked = document.getElementById('showNoMetar').checked;
                         fresh.forEach(function(a) {
-                            if (showNoMetarChecked || MEF_PRIORITY_AIRPORTS[a.station_id] === 1) {
+                            if (showNoMetarChecked) {
                                 addNoMetarMarker(a);
                             }
                         });
@@ -2027,50 +1986,6 @@
                     }
                 })
                 .catch(function(err) { console.warn('No-METAR airports load failed:', err); });
-        }
-
-        // Fetches the 9 MEF-priority airports using a fixed bounding box,
-        // independent of the current map viewport -- called after the
-        // normal viewport-based loadWeatherData()/loadNoMetarAirports()
-        // chain, so these always appear regardless of where the user has
-        // panned/zoomed (as long as tier 0's zoom>=0 threshold is met,
-        // which it always is). Dedupes against whatever the viewport-
-        // based fetch already loaded, matching loadNoMetarAirports()'s
-        // own dedupe pattern.
-        function loadMefPriorityAirports() {
-            fetch('/CAP_WxCOP/api/weather-enhanced/metar/recent?bounds=' + MEF_PRIORITY_BOUNDS + '&limit=100')
-                .then(function(r) { return r.json(); })
-                .then(function(data) {
-                    if (!data.metars) return;
-                    var haveIds = new Set(currentMetars.map(function(m) { return m.station_id; }));
-                    data.metars.forEach(function(m) {
-                        if (MEF_PRIORITY_AIRPORTS[m.station_id] === 1 && !haveIds.has(m.station_id)) {
-                            currentMetars.push(m);
-                            addMarker(m);
-                            haveIds.add(m.station_id);
-                        }
-                    });
-                    filterMarkers();
-                })
-                .catch(function(err) { console.warn('MEF-priority METAR load failed:', err); });
-
-            fetch('/CAP_WxCOP/api/weather/no-metar-airports?bounds=' + MEF_PRIORITY_BOUNDS + '&limit=100')
-                .then(function(r) { return r.json(); })
-                .then(function(data) {
-                    if (!data.airports) return;
-                    var haveMetarIds = new Set(currentMetars.map(function(m) { return m.station_id; }));
-                    var haveNoMetarIds = new Set(noMetarAirports.map(function(a) { return a.station_id; }));
-                    data.airports.forEach(function(a) {
-                        if (MEF_PRIORITY_AIRPORTS[a.station_id] === 1 &&
-                            !haveMetarIds.has(a.station_id) && !haveNoMetarIds.has(a.station_id)) {
-                            noMetarAirports.push(a);
-                            addNoMetarMarker(a);
-                            haveNoMetarIds.add(a.station_id);
-                        }
-                    });
-                    updateNoMetarSymbols();
-                })
-                .catch(function(err) { console.warn('MEF-priority no-METAR load failed:', err); });
         }
 
         function loadWeatherData() {
@@ -2092,7 +2007,7 @@
                         data.metars.forEach(addMarker);
                         filterMarkers();   // reapply current checkbox state
                         updateLabels();
-                        loadNoMetarAirports().then(loadMefPriorityAirports);
+                        loadNoMetarAirports();
                     }
                 })
                 .catch(function(error) {
@@ -3257,7 +3172,14 @@
                 }
                 return L.divIcon({
                     className: 'front-pip-icon',
-                    html: '<svg width="12" height="10" viewBox="-6 ' + vbY + ' 12 10">' + svg + '</svg>',
+                    // display:block on the <svg> matters: inline (the
+                    // default) adds a few px of baseline/descender gap
+                    // below the element, which silently offset the whole
+                    // icon away from iconAnchor/rotationOrigin -- pulling
+                    // the pip's base off the line instead of pinning it
+                    // there. Verified empirically pre/post fix: anchor
+                    // point lands exactly on the line only with this set.
+                    html: '<svg width="12" height="10" viewBox="-6 ' + vbY + ' 12 10" style="display:block">' + svg + '</svg>',
                     iconSize: [12, 10],
                     iconAnchor: [6, side < 0 ? 10 : 0]
                 });
@@ -3414,6 +3336,134 @@
                 }
             });
 
+            // ── Surface Analysis (CODSUS, ASUS02 KWBC -- current, 0.1 deg) ──
+            // Distinct product from WPC Surface Depiction above: that's the
+            // Day 1/2/3 *forecast* chart (ArcGIS, twice-daily); this is the
+            // live decoded current analysis (scripts/ingest_codsus_fronts.py),
+            // arriving every ~3h over LDM. Reuses the same pip-symbol/
+            // decorator helpers (frontPipIcon/pipSymbol/frontPatterns/
+            // pressureCenterIcon) defined above -- they're generic, keyed
+            // only on front_type/color, not WPC-ArcGIS-specific.
+            var sfcAnalysisLayer = null;
+            var sfcAnalysisTimer = null;
+
+            function loadSfcAnalysis() {
+                var m = getMap();
+                if (!m) return;
+                Promise.all([
+                    fetch('/CAP_WxCOP/api/weather-enhanced/sfc-analysis/fronts').then(function(r) { return r.json(); }),
+                    fetch('/CAP_WxCOP/api/weather-enhanced/sfc-analysis/pressure-centers').then(function(r) { return r.json(); })
+                ]).then(function(results) {
+                        var frontsData = results[0], centersData = results[1];
+                        if (sfcAnalysisLayer) { m.removeLayer(sfcAnalysisLayer); sfcAnalysisLayer = null; }
+                        var hasFronts = frontsData.features && frontsData.features.length > 0;
+                        var hasCenters = centersData.features && centersData.features.length > 0;
+                        if (!hasFronts && !hasCenters) return;
+
+                        sfcAnalysisLayer = L.layerGroup();
+
+                        (frontsData.features || []).forEach(function(f) {
+                            if (!f.geometry) return;
+                            var color = f.properties.color || '#AAAAAA';
+                            var label = f.properties.label || '';
+                            var ftype = f.properties.front_type;
+                            var isTrough = ftype === 'trough';
+                            var line = L.geoJSON(f.geometry, {
+                                style: {
+                                    color:    isTrough ? color : '#000000',
+                                    weight:   isTrough ? 2.5 : 1.5,
+                                    opacity:  0.85,
+                                    dashArray: isTrough ? '6,4' : null
+                                }
+                            }).bindPopup(
+                                '<b>' + label + '</b><br>' +
+                                (f.properties.valid_text ? f.properties.valid_text + '<br>' : '')
+                            );
+                            line.addTo(sfcAnalysisLayer);
+
+                            var patterns = frontPatterns(ftype);
+                            if (patterns.length && typeof L.polylineDecorator === 'function') {
+                                line.eachLayer(function(polylineLayer) {
+                                    if (polylineLayer.getLatLngs) {
+                                        L.polylineDecorator(polylineLayer, { patterns: patterns }).addTo(sfcAnalysisLayer);
+                                    }
+                                });
+                            }
+                        });
+
+                        (centersData.features || []).forEach(function(f) {
+                            if (!f.geometry) return;
+                            var p = f.properties;
+                            var label = p.center_type === 'high' ? 'H' : (p.center_type === 'low' ? 'L' : '?');
+                            var marker = L.marker(
+                                [f.geometry.coordinates[1], f.geometry.coordinates[0]],
+                                { icon: pressureCenterIcon(label, p.color || '#AAAAAA') }
+                            ).bindPopup('<b>' + (p.label || label) + '</b><br>' + (p.valid_text || ''));
+                            marker.addTo(sfcAnalysisLayer);
+                        });
+
+                        if (document.getElementById('sfcAnalysisToggle').checked) {
+                            sfcAnalysisLayer.addTo(m);
+                        }
+
+                        var seen = {};
+                        var legendHtml = '';
+                        (frontsData.features || []).forEach(function(f) {
+                            var key = 'front-' + f.properties.front_type;
+                            if (!seen[key]) {
+                                seen[key] = true;
+                                legendHtml += '<div class="sa-row">' +
+                                    '<div class="sa-swatch" style="background:' +
+                                    f.properties.color + ';"></div>' +
+                                    '<span>' + f.properties.label + '</span></div>';
+                            }
+                        });
+                        (centersData.features || []).forEach(function(f) {
+                            var key = 'center-' + f.properties.center_type;
+                            if (!seen[key]) {
+                                seen[key] = true;
+                                legendHtml += '<div class="sa-row">' +
+                                    '<div class="sa-swatch" style="background:' +
+                                    f.properties.color + '; border-radius:50%;"></div>' +
+                                    '<span>' + f.properties.label + ' Pressure Center</span></div>';
+                            }
+                        });
+                        var legendEl = document.getElementById('sfcAnalysisLegend');
+                        document.getElementById('sfcAnalysisLegendItems').innerHTML = legendHtml;
+
+                        var validEl = document.getElementById('sfcAnalysisValid');
+                        if (frontsData.valid_time) {
+                            var validDt = new Date(frontsData.valid_time);
+                            var ageMin = (Date.now() - validDt.getTime()) / 60000;
+                            var ageTxt = ageMin < 60 ? Math.round(ageMin) + ' min old'
+                                                      : (ageMin / 60).toFixed(1) + ' h old';
+                            validEl.textContent = 'Valid ' + validDt.toISOString().slice(0, 16).replace('T', ' ') + 'Z (' + ageTxt + ')';
+                            validEl.style.color = ageMin > 360 ? '#e66' : '#9c9'; // stale past ~2 missed 3h cycles
+                        } else {
+                            validEl.textContent = '';
+                        }
+
+                        if (legendHtml && document.getElementById('sfcAnalysisToggle').checked) {
+                            legendEl.classList.add('visible');
+                        } else {
+                            legendEl.classList.remove('visible');
+                        }
+                    })
+                    .catch(function(e) { console.error('Surface Analysis load error:', e); });
+            }
+
+            document.getElementById('sfcAnalysisToggle').addEventListener('change', function() {
+                var m = getMap();
+                if (this.checked) {
+                    loadSfcAnalysis();
+                    sfcAnalysisTimer = setInterval(loadSfcAnalysis, 600000); // 10 min -- bulletin arrives ~every 3h, but poll sooner to catch it promptly
+                } else {
+                    if (sfcAnalysisLayer && m) { m.removeLayer(sfcAnalysisLayer); sfcAnalysisLayer = null; }
+                    if (sfcAnalysisTimer) { clearInterval(sfcAnalysisTimer); sfcAnalysisTimer = null; }
+                    document.getElementById('sfcAnalysisLegend').classList.remove('visible');
+                }
+            });
+
             // ── NHC Tropical Cyclones ────────────────────────────────
             var tropicalConeLayer = null, tropicalTrackLayer = null, tropicalPointLayer = null;
             var tropicalTimer = null;
@@ -3536,6 +3586,13 @@
     <div id="tropicalLegend">
         <div class="tc-title">Tropical Cyclones</div>
         <div id="tropicalLegendItems"></div>
+    </div>
+
+    <!-- Surface Analysis (CODSUS, current) Legend -->
+    <div id="sfcAnalysisLegend">
+        <div class="sa-title">Surface Analysis (Current)</div>
+        <div id="sfcAnalysisValid" class="sa-valid"></div>
+        <div id="sfcAnalysisLegendItems"></div>
     </div>
 
     <!-- MRMS colorbar -->
