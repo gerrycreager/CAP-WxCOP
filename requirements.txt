@@ -30,7 +30,7 @@ cycler==0.12.1
 cyclonedx-python-lib==11.7.0
 dask==2026.1.1
 defusedxml==0.7.1
-docutils==0.22.4
+docutils==0.23.1
 eccodes==2.44.0
 eccodeslib==2.44.1.8
 eckitlib==1.32.4.8
