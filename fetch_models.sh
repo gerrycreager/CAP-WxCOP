@@ -196,9 +196,14 @@ download_gfs() {
 
 # Set proper permissions
 fix_permissions() {
-    log "Setting permissions (www-data:www-data, 750)..."
+    # 770, not 750: ldm (scour's user) only has model_data access via its
+    # secondary www-data group membership, which needs group *write* to
+    # delete files here. 750 silently broke scour's pruning every hour
+    # this ran, which is how model_data grew unbounded to 650GB+ twice
+    # (Nov 2026 power-failure recovery, and again through Dec 2026).
+    log "Setting permissions (www-data:www-data, 770)..."
     chown -R www-data:www-data "$ROOT" 2>/dev/null || log "WARNING: Could not chown (may need sudo)"
-    chmod -R 750 "$ROOT" 2>/dev/null || log "WARNING: Could not chmod (may need sudo)"
+    chmod -R 770 "$ROOT" 2>/dev/null || log "WARNING: Could not chmod (may need sudo)"
 }
 
 # Generate summary report
