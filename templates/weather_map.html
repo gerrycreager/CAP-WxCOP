@@ -441,7 +441,11 @@
                 c += '<td>' + wind + '</td></tr>';
                 c += '</table>';
 
-                if (obs.raw_text) {
+                // hfmetar/MADIS-sourced stations store MADIS's own comma-
+                // delimited internal record in raw_text, not real WMO METAR
+                // text (see ingest_madis_surface.py's write_metar_rows
+                // docstring) -- skip it here rather than show that verbatim.
+                if (obs.raw_text && /^(?:(?:METAR|SPECI)\s+)?[A-Z0-9]{3,4}\s+\d{6}Z/.test(obs.raw_text)) {
                     c += '<div style="margin-top:8px;font-size:10px;background:#f5f5f5;' +
                          'padding:5px;border-radius:3px;word-break:break-all;">' +
                          obs.raw_text + '</div>';

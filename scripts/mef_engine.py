@@ -730,7 +730,7 @@ def get_taf(icao, model_batch):
         return raw, src
     raw = model_batch.get(icao)
     if raw and "NO RRFS CYCLE AVAILABLE" not in raw and "NO DATA" not in raw:
-        return raw, "RRFS model guidance (NOT an official forecast)"
+        return raw, "RRFS Auto-TAF (unofficial)"
     return None, None
 
 

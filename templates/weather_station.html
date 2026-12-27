@@ -550,8 +550,9 @@
                     
                     ${formatSkyConditions(metar.sky_conditions)}
                     ${formatPresentWeather(metar.present_weather)}
-                    
-                    <div class="metar-raw">${metar.raw_text}</div>
+
+                    ${/^(?:(?:METAR|SPECI)\s+)?[A-Z0-9]{3,4}\s+\d{6}Z/.test(metar.raw_text || '')
+                        ? `<div class="metar-raw">${metar.raw_text}</div>` : ''}
                 `;
                 
                 container.appendChild(metarDiv);

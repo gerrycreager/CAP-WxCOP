@@ -903,10 +903,18 @@ function obsAgeTooltipSuffix(obsTimeIso) {
 // Same header+raw-text tooltip as EWMC (project_ewmc_station_plots) --
 // kept as its own copy here rather than a shared include, matching this
 // codebase's existing per-page JS duplication convention.
+// hfmetar/MADIS-sourced stations store MADIS's own comma-delimited
+// internal record in raw_text, not real WMO METAR text (see
+// ingest_madis_surface.py's write_metar_rows docstring) -- skip it here
+// rather than show that verbatim, same guard as EWMC's own copy.
+function looksLikeRealMetar(raw) {
+    return /^(?:(?:METAR|SPECI)\s+)?[A-Z0-9]{3,4}\s+\d{6}Z/.test(raw);
+}
+
 function metarTooltipHtml(metar) {
     var header = escapeHtml(metar.station_id) + ' — ' + escapeHtml(metar.flight_category) +
                  obsAgeTooltipSuffix(metar.observation_time);
-    if (!metar.raw_text) return header;
+    if (!metar.raw_text || !looksLikeRealMetar(metar.raw_text)) return header;
     return header + '<br><span style="font:11px monospace;">' + escapeHtml(metar.raw_text) + '</span>';
 }
 
@@ -949,7 +957,7 @@ function liveMetarTooltipBlock(stationId) {
                obsAgeTooltipSuffix(metar.observation_time);
     var summary = liveMetarSummaryLine(metar);
     if (summary) line += ' ' + escapeHtml(summary);
-    if (metar.raw_text) {
+    if (metar.raw_text && looksLikeRealMetar(metar.raw_text)) {
         line += '<br><span style="font:11px monospace;">' + escapeHtml(metar.raw_text) + '</span>';
     }
     return line;

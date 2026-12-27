@@ -607,6 +607,9 @@
         <label class="checkbox-label" title="Wind barbs + station plots (temp/dewpoint/sky/ceiling/vis/gust), tiered by zoom">
             <input type="checkbox" id="stationPlotToggle" checked> Station Plots
         </label>
+        <label class="checkbox-label" title="CAPR 70-1 thresholds / CAPR 70-10 release authority (FRO/SFRO/CAP-DO), forecast hour 1 -- shown alongside live Flight Category, same point">
+            <input type="checkbox" id="capr7010Toggle"> CAPR 70-10 Status
+        </label>
 
         <div class="divider"></div>
         <div style="font-size:12px;font-weight:700;color:#555;text-transform:uppercase;
@@ -1461,6 +1464,10 @@
                 }
             });
             updateLabels();
+            // CAPR 70-10 dots should respect the same tier/zoom filter as
+            // the METAR markers they sit beside, not show every airfield in
+            // the current bounds regardless of toggle state.
+            if (typeof window.renderCapr7010Layer === 'function') window.renderCapr7010Layer();
         }
 
         // Controls no-METAR dot visibility based on current zoom, tier toggle, and showNoMetar.
@@ -1654,8 +1661,30 @@
         function metarTooltipHtml(metar) {
             var header = escapeHtml(metar.station_id) + ' — ' + escapeHtml(metar.flight_category) +
                          obsAgeTooltipSuffix(metar.observation_time);
-            if (!metar.raw_text) return header;
-            return header + '<br><span style="font:11px monospace;">' + escapeHtml(metar.raw_text) + '</span>';
+            // CAPR 70-10 status, folded in alongside live Flight Category --
+            // window.capr7010TooltipLine is defined once setupControls() has
+            // run (it's set unconditionally there, before any METAR marker
+            // can exist), so this is always safe to call.
+            if (typeof window.capr7010TooltipLine === 'function') {
+                header += window.capr7010TooltipLine(metar.station_id);
+            }
+            // hfmetar/MADIS-sourced stations (see ingest_madis_surface.py's
+            // write_metar_rows docstring) store MADIS's own comma-delimited
+            // internal record in raw_text, not real WMO METAR text, because
+            // that table's raw_text column is NOT NULL and there's no coded
+            // text to put there -- every structured field is still correct
+            // and shown via Station Plots, just not this string. That's an
+            // accepted tradeoff for the click-popup detail view, but showing
+            // it verbatim on every hover is misleading, so skip it here.
+            if (!metar.raw_text || !/^(?:(?:METAR|SPECI)\s+)?[A-Z0-9]{3,4}\s+\d{6}Z/.test(metar.raw_text)) {
+                return header;
+            }
+            // Leaflet tooltips default to white-space:nowrap and size to
+            // content, so an unconstrained raw METAR string renders as one
+            // very long unbroken line. Force a wrap width here instead.
+            return header + '<br><div style="font:11px monospace;white-space:normal;' +
+                   'word-break:break-word;max-width:240px;margin-top:2px;">' +
+                   escapeHtml(metar.raw_text) + '</div>';
         }
 
         function addMarker(metar) {
@@ -3135,6 +3164,142 @@
                     document.getElementById('wwaLegend').classList.remove('visible');
                 }
             });
+
+            // ── CAPR 70-10 Status (shown alongside live Flight Category) ────
+            // Reuses the Flight Ops Impacts page's own /airports endpoint at
+            // forecast hour 1, same convention weather_impacts.html uses for
+            // treating hour 1 as "live-equivalent". Drawn as a small dot
+            // offset up-right from the METAR marker's own point (same trick
+            // weather_impacts.html's buildLiveMarkerIcon comment documents)
+            // so the two never sit exactly on top of each other, and also
+            // folded into the existing METAR tooltip text (capr7010TooltipLine,
+            // called from metarTooltipHtml) so hovering a station shows both
+            // even with the dot layer toggled off.
+            //
+            // The fetch itself always runs on its own cadence, independent of
+            // the toggle -- only the visible dot layer respects it -- so the
+            // tooltip fold-in stays live either way, matching how
+            // weather_impacts.html's own liveMetarToggle only gates its
+            // separate station-plot layer, not the data fetch feeding its
+            // stoplight tooltips.
+            var capr7010Layer = null;
+            var capr7010MoveTimer = null;
+            var capr7010ByStation = {};
+
+            var CAPR_COLOR_HEX = { GREEN: '#2e7d32', YELLOW: '#fdd835', RED: '#c62828' };
+
+            // Exposed on window (not a plain local function) because
+            // metarTooltipHtml lives in this script's outer/global scope,
+            // outside the setupControls() closure this CAPR code runs in --
+            // same cross-scope pattern window._capMap already uses here.
+            window.capr7010TooltipLine = function(stationId) {
+                var apt = capr7010ByStation[stationId];
+                if (!apt) return '';
+                var color = CAPR_COLOR_HEX[apt.color] || '#808080';
+                return '<br><span style="color:' + color + ';font-weight:bold;">CAPR 70-10: ' +
+                       (apt.color_label || 'Unknown') + '</span>' +
+                       (apt.worst_param ? ' (' + apt.worst_param + ')' : '');
+            };
+
+            // Same tier determination addMarker()/filterMarkers() use for the
+            // METAR layer (airportTiers override, then military flag, then
+            // runway length) -- /airports returns is_military/longest_rwy_ft
+            // (not runwayTier()'s longest_runway_ft field name), so map that
+            // explicitly rather than passing the apt object straight through.
+            function capr7010AirportTier(apt) {
+                var tier = airportTiers[apt.station_id] ||
+                           (apt.is_military === true ? 1 : null);
+                if (tier === null || tier === undefined) {
+                    tier = runwayTier({ longest_runway_ft: apt.longest_rwy_ft });
+                }
+                return tier;
+            }
+
+            function capr7010TierVisible(tier) {
+                var showMilitary = document.getElementById('showMilitary').checked;
+                var showHubs     = document.getElementById('showHubs').checked;
+                var showRegional = document.getElementById('showRegional').checked;
+                var showLocal    = document.getElementById('showLocal').checked;
+                var showSmall    = document.getElementById('showSmall').checked;
+                var toggleOn = (tier === 1 && showMilitary) ||
+                               (tier === 2 && showHubs)     ||
+                               (tier === 3 && showRegional) ||
+                               (tier === 4 && showLocal)    ||
+                               (tier === 5 && showSmall);
+                var minZ = (TIER_MIN_ZOOM[tier] !== undefined) ? TIER_MIN_ZOOM[tier] : 6;
+                return toggleOn && getMap().getZoom() >= minZ;
+            }
+
+            function renderCapr7010Layer() {
+                var m = getMap(); if (!m) return;
+                if (capr7010Layer) { m.removeLayer(capr7010Layer); capr7010Layer = null; }
+                if (!document.getElementById('capr7010Toggle').checked) return;
+                capr7010Layer = L.layerGroup();
+                Object.keys(capr7010ByStation).forEach(function(sid) {
+                    var apt = capr7010ByStation[sid];
+                    if (!apt.lat || !apt.lon) return;
+                    if (!capr7010TierVisible(capr7010AirportTier(apt))) return;
+                    var color = CAPR_COLOR_HEX[apt.color] || '#808080';
+                    var icon = L.divIcon({
+                        className: '',
+                        html: '<div style="width:10px;height:10px;background:' + color +
+                              ';border:1.5px solid #000;border-radius:50%;' +
+                              'box-shadow:0 0 3px rgba(0,0,0,0.5);"></div>',
+                        iconSize: [10, 10],
+                        // Offset up-right of the point so this never sits on
+                        // top of the METAR marker centered at the same coords.
+                        iconAnchor: [-10, 16]
+                    });
+                    L.marker([apt.lat, apt.lon], { icon: icon, zIndexOffset: 1500, interactive: false })
+                        .bindTooltip(apt.station_id + ' — CAPR 70-10: ' +
+                            (apt.color_label || 'Unknown') +
+                            (apt.worst_param ? ' (' + apt.worst_param + ')' : ''),
+                            { permanent: false, direction: 'top' })
+                        .addTo(capr7010Layer);
+                });
+                capr7010Layer.addTo(m);
+            }
+            // filterMarkers() (outer/global scope) needs to call this on
+            // every tier-toggle/zoom/data refresh -- same cross-scope
+            // pattern as window.capr7010TooltipLine above.
+            window.renderCapr7010Layer = renderCapr7010Layer;
+
+            function loadCapr7010() {
+                var m = getMap(); if (!m) return;
+                var bp = nasrBoundsParam(m);
+                fetch('/CAP_WxCOP/api/weather-impacts/airports?hour=1&op=vfr&bounds=' + bp + '&limit=5000')
+                    .then(function(r) { return r.json(); })
+                    .then(function(data) {
+                        capr7010ByStation = {};
+                        (data.airports || []).forEach(function(apt) {
+                            capr7010ByStation[apt.station_id] = apt;
+                        });
+                        renderCapr7010Layer();
+                        // Existing METAR markers' tooltips carry a CAPR line
+                        // (metarTooltipHtml -> capr7010TooltipLine) -- refresh
+                        // them now that capr7010ByStation has new data.
+                        metatMarkers.forEach(function(mk) {
+                            var metar = mk.options.stationMetar;
+                            if (metar) mk.setTooltipContent(metarTooltipHtml(metar));
+                        });
+                    })
+                    .catch(function(e) { console.error('CAPR 70-10 load error:', e); });
+            }
+
+            function capr7010OnMoveEnd() {
+                clearTimeout(capr7010MoveTimer);
+                capr7010MoveTimer = setTimeout(loadCapr7010, 400);
+            }
+
+            document.getElementById('capr7010Toggle').addEventListener('change', renderCapr7010Layer);
+
+            // Start the always-on fetch cadence now (page init), same 2-min
+            // period as loadWeatherData's own METAR refresh -- forecast-hour
+            // data doesn't truly need that tight a cadence, but matching it
+            // keeps the two tooltip halves from visibly drifting out of sync.
+            var mInit = getMap();
+            if (mInit) { mInit.on('moveend', capr7010OnMoveEnd); loadCapr7010(); }
+            setInterval(loadCapr7010, 2 * 60 * 1000);
 
             // ── WPC Surface Depiction (Fronts + Highs/Lows) ──────────
             var wpcFrontsLayer = null;
