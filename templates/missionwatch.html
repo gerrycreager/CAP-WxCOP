@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <link rel="icon" href="data:,">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CAP MISSIONWATCH</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; color: #222; background: #f4f6f5; padding-top: 44px; }
+
+        #titleBar {
+            position: fixed; top: 0; left: 0; right: 0; height: 44px;
+            background: linear-gradient(135deg, #1a3a2a, #2c5f41);
+            color: white; display: flex; align-items: center;
+            padding: 0 16px; z-index: 1100; gap: 16px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.5);
+        }
+        #titleBar .tb-home { color: white; text-decoration: none; font-size: 18px; opacity: 0.85; flex-shrink: 0; }
+        #titleBar .tb-home:hover { opacity: 1; }
+        #titleBar .tb-title { font-size: 16px; font-weight: 700; letter-spacing: 0.03em; flex: 1; }
+        #titleBar .tb-utc { font-size: 13px; font-family: 'Courier New', monospace; opacity: 0.85; flex-shrink: 0; }
+
+        .wrap { max-width: 1100px; margin: 0 auto; padding: 16px; }
+
+        .panel { background: white; border: 1px solid #ddd; border-radius: 6px; padding: 14px; margin-bottom: 14px; }
+        .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: #2c5f41; margin-bottom: 10px; }
+        .panel p.sub { font-size: 12px; color: #777; margin: -6px 0 10px; }
+
+        .preset-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+        .preset-btn {
+            padding: 8px 14px; border: 2px solid #ccc; border-radius: 4px; background: white;
+            cursor: pointer; font-size: 13px; font-weight: 600; color: #444;
+        }
+        .preset-btn:hover { border-color: #888; }
+        .preset-btn.active { border-color: #2c5f41; background: #2c5f41; color: white; }
+
+        .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 10px; }
+        .form-field { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 160px; }
+        .form-field label { font-size: 11px; font-weight: 700; color: #666; text-transform: uppercase; }
+        .form-field input {
+            padding: 6px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px;
+        }
+        button.primary-btn {
+            padding: 8px 16px; border: none; border-radius: 4px; background: #2c5f41; color: white;
+            font-size: 13px; font-weight: 700; cursor: pointer;
+        }
+        button.primary-btn:hover { background: #1a3a2a; }
+
+        .status-pill {
+            display: inline-block; padding: 2px 10px; border-radius: 10px;
+            font-size: 11px; font-weight: 700; color: white; text-transform: uppercase;
+            letter-spacing: 0.03em;
+        }
+        .status-NORMAL { background: #2e7d32; }
+        .status-WATCH  { background: #c99a00; }
+        .status-ALERT  { background: #c62828; }
+
+        #clusterOverall { margin-left: auto; }
+
+        .quicklook-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+        .quicklook-tile {
+            display: flex; align-items: center; gap: 7px; padding: 6px 10px;
+            border: 1px solid #ddd; border-radius: 5px; background: #fafafa;
+            cursor: pointer; font-size: 12.5px; font-weight: 700; color: #333;
+            transition: background 0.15s, border-color 0.15s;
+        }
+        .quicklook-tile:hover { background: #eef1ef; border-color: #2c5f41; }
+        .quicklook-tile .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+        .quicklook-tile .count { font-size: 10.5px; font-weight: 400; color: #888; }
+        .quicklook-tile.dot-NORMAL .dot { background: #2e7d32; }
+        .quicklook-tile.dot-WATCH  .dot { background: #c99a00; }
+        .quicklook-tile.dot-ALERT  .dot { background: #c62828; }
+
+        .site-card { border: 1px solid #ddd; border-radius: 6px; padding: 12px; margin-bottom: 10px;
+                      transition: box-shadow 0.3s, background 0.3s; }
+        .site-card.flash { background: #fff6d8; box-shadow: 0 0 0 3px #c99a00; }
+        .site-card.overall-ALERT { border-left: 5px solid #c62828; }
+        .site-card.overall-WATCH { border-left: 5px solid #c99a00; }
+        .site-card.overall-NORMAL { border-left: 5px solid #2e7d32; }
+        .site-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+        .site-head .icao { font-size: 16px; font-weight: 700; color: #1a3a2a; }
+        .site-head .age { font-size: 11px; color: #888; margin-left: auto; }
+
+        .wx-row { font: 12px/1.5 'Courier New', monospace; background: #f7f8f7; border-radius: 4px;
+                   padding: 6px 8px; margin-bottom: 4px; white-space: pre-wrap; word-break: break-word; }
+        .wx-row .lbl { font-family: Arial, sans-serif; font-weight: 700; color: #555;
+                        text-transform: uppercase; font-size: 10px; margin-right: 6px; }
+
+        .divergence { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px;
+                       padding: 5px 0; border-top: 1px dashed #e4e4e4; }
+        .divergence:first-of-type { border-top: none; }
+        .divergence .rule-name { font-weight: 700; text-transform: uppercase; font-size: 10.5px; color: #555; flex-shrink: 0; width: 80px; }
+
+        .no-divergence { font-size: 12px; color: #2e7d32; font-style: italic; }
+
+        .manual-list { font-size: 12.5px; }
+        .manual-list .rule { padding: 6px 0; border-top: 1px dashed #e4e4e4; }
+        .manual-list .rule:first-child { border-top: none; }
+        .manual-list .rule b { color: #1a3a2a; }
+
+        #loadingMsg, #emptyMsg { font-size: 13px; color: #888; padding: 10px 0; }
+        #errorMsg { font-size: 13px; color: #c62828; padding: 10px 0; display: none; }
+    </style>
+</head>
+<body>
+    <div id="titleBar">
+        <a class="tb-home" href="/CAP_WxCOP/">&#8962;</a>
+        <div class="tb-title">MISSIONWATCH</div>
+        <div class="tb-utc" id="tbUtc"></div>
+    </div>
+
+    <div class="wrap">
+        <div class="panel">
+            <h2>Mission</h2>
+            <p class="sub">
+                Real-time monitoring of an in-progress mission (DAFI 15-129 Sec 4.2) --
+                distinct from the <a href="/CAP_WxCOP/mef">MEF page</a>'s pre-mission briefing.
+                Flags where current conditions have diverged from what was forecast.
+            </p>
+            <div class="preset-row" id="clusterRow">
+                {% for key, label, mtype in clusters %}
+                <button class="preset-btn" data-key="{{ key }}">{{ label }}</button>
+                {% endfor %}
+                <button class="preset-btn" id="missionBtn" data-key="MISSION">MISSION (real-world)</button>
+            </div>
+
+            <div id="missionFields" style="display:none; margin-top:10px;">
+                <div class="form-row">
+                    <div class="form-field">
+                        <label>Mission ID (CAP mission number)</label>
+                        <input type="text" id="missionId" placeholder="e.g. 27-A-0001" style="text-transform:uppercase;">
+                    </div>
+                    <div class="form-field">
+                        <label>Mission name</label>
+                        <input type="text" id="missionName" placeholder="e.g. Post-storm survey">
+                    </div>
+                    <div class="form-field">
+                        <label>Primary / home field (ICAO)</label>
+                        <input type="text" id="missionPrimary" placeholder="KxxX" style="text-transform:uppercase;">
+                    </div>
+                </div>
+                <div class="form-field" style="margin-bottom:10px;">
+                    <label>Satellite fields (comma-separated ICAOs)</label>
+                    <input type="text" id="missionSatellites" placeholder="KxxX, KxxX, KxxX">
+                </div>
+                <button type="button" class="primary-btn" id="missionWatchBtn">Watch this mission</button>
+                <div id="missionShareLink" style="font-size:11.5px; color:#777; margin-top:6px; display:none;"></div>
+            </div>
+        </div>
+
+        <div class="panel" id="sitesPanel" style="display:none;">
+            <h2 style="display:flex;align-items:center;">
+                Sites
+                <span id="clusterOverall"></span>
+            </h2>
+            <div id="loadingMsg" style="display:none;">Loading...</div>
+            <div id="errorMsg"></div>
+            <div class="quicklook-row" id="quickLookRow"></div>
+            <div id="sitesList"></div>
+        </div>
+
+        <div class="panel">
+            <h2>Manual-Review Checklist (DAFI 15-129 Att. 2, not automated)</h2>
+            <p class="sub">These rules need meteorological judgment comparing forecast text to
+                conditions, not a threshold check -- review manually alongside the automated
+                checks above.</p>
+            <div class="manual-list">
+                {% for r in manual_review_rules %}
+                <div class="rule"><b>Rule {{ r.rule }} -- {{ r.title }}.</b> {{ r.text }}</div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+<script>
+var activeKey = null;        // preset cluster key, polled via GET /evaluate/<key>
+var activeMissionId = null;  // saved ad hoc mission, polled via GET /mission/<id>
+var pollTimer = null;
+var POLL_MS = 2 * 60 * 1000;
+
+function tick() {
+    document.getElementById('tbUtc').textContent = new Date().toISOString().slice(0,16).replace('T',' ') + 'Z';
+}
+tick(); setInterval(tick, 1000);
+
+function startPolling() {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = setInterval(loadCluster, POLL_MS);
+}
+
+function updateUrl(params) {
+    var qs = new URLSearchParams(params).toString();
+    history.pushState(null, '', qs ? ('?' + qs) : location.pathname);
+}
+
+function setActivePresetButton(key) {
+    document.querySelectorAll('#clusterRow .preset-btn').forEach(function(b) {
+        b.classList.toggle('active', b.dataset.key === key);
+    });
+}
+
+function watchCluster(key, skipUrlUpdate) {
+    setActivePresetButton(key);
+    document.getElementById('missionFields').style.display = 'none';
+    activeMissionId = null;
+    activeKey = key;
+    document.getElementById('sitesPanel').style.display = 'block';
+    if (!skipUrlUpdate) updateUrl({ cluster: key });
+    loadCluster();
+    startPolling();
+}
+
+document.getElementById('clusterRow').addEventListener('click', function(e) {
+    var btn = e.target.closest('.preset-btn');
+    if (!btn) return;
+
+    if (btn.dataset.key === 'MISSION') {
+        setActivePresetButton('MISSION');
+        document.getElementById('missionFields').style.display = 'block';
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        return;
+    }
+    watchCluster(btn.dataset.key);
+});
+
+function saveAndWatchMission() {
+    var missionId = document.getElementById('missionId').value.trim();
+    var primary = document.getElementById('missionPrimary').value.trim();
+    if (!missionId || !primary) {
+        document.getElementById('errorMsg').textContent = 'Mission ID and primary / home field (ICAO) are both required.';
+        document.getElementById('errorMsg').style.display = 'block';
+        return;
+    }
+    var payload = {
+        mission_id: missionId,
+        primary: primary,
+        satellites: document.getElementById('missionSatellites').value.split(',').map(function(s) { return s.trim(); }).filter(Boolean),
+        mission_name: document.getElementById('missionName').value.trim() || null,
+    };
+    document.getElementById('errorMsg').style.display = 'none';
+    document.getElementById('sitesPanel').style.display = 'block';
+    fetch('/CAP_WxCOP/api/missionwatch/mission', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    })
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            if (data.error) {
+                document.getElementById('errorMsg').textContent = data.error;
+                document.getElementById('errorMsg').style.display = 'block';
+                return;
+            }
+            activeKey = null;
+            activeMissionId = data.mission_id;
+            renderResult(data);
+            updateUrl({ mission_id: data.mission_id });
+            showShareLink(data.mission_id);
+            startPolling();
+        })
+        .catch(function(e) {
+            document.getElementById('errorMsg').textContent = 'Save failed: ' + e;
+            document.getElementById('errorMsg').style.display = 'block';
+        });
+}
+document.getElementById('missionWatchBtn').addEventListener('click', saveAndWatchMission);
+
+function showShareLink(missionId) {
+    var el = document.getElementById('missionShareLink');
+    el.textContent = 'Shareable link: ' + location.origin + location.pathname + '?mission_id=' + encodeURIComponent(missionId);
+    el.style.display = 'block';
+}
+
+function loadSavedMission(missionId, skipUrlUpdate) {
+    document.getElementById('loadingMsg').style.display = 'block';
+    document.getElementById('errorMsg').style.display = 'none';
+    fetch('/CAP_WxCOP/api/missionwatch/mission/' + encodeURIComponent(missionId))
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            document.getElementById('loadingMsg').style.display = 'none';
+            if (data.error) {
+                document.getElementById('errorMsg').textContent = data.error;
+                document.getElementById('errorMsg').style.display = 'block';
+                document.getElementById('missionId').value = missionId;
+                setActivePresetButton('MISSION');
+                document.getElementById('missionFields').style.display = 'block';
+                return;
+            }
+            setActivePresetButton('MISSION');
+            document.getElementById('missionFields').style.display = 'block';
+            document.getElementById('missionId').value = data.mission_id;
+            document.getElementById('missionPrimary').value = data.primary_icao;
+            document.getElementById('missionSatellites').value = (data.satellites || []).join(', ');
+            document.getElementById('missionName').value = (data.label || '').indexOf('Mission -- ') === 0 ? '' : data.label;
+            activeKey = null;
+            activeMissionId = data.mission_id;
+            document.getElementById('sitesPanel').style.display = 'block';
+            renderResult(data);
+            if (!skipUrlUpdate) updateUrl({ mission_id: data.mission_id });
+            showShareLink(data.mission_id);
+            startPolling();
+        })
+        .catch(function(e) {
+            document.getElementById('loadingMsg').style.display = 'none';
+            document.getElementById('errorMsg').textContent = 'Fetch failed: ' + e;
+            document.getElementById('errorMsg').style.display = 'block';
+        });
+}
+
+function escapeHtml(s) {
+    return (s || '').replace(/[&<>"']/g, function(c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+}
+
+function renderDivergence(d) {
+    return '<div class="divergence"><span class="rule-name">' + escapeHtml(d.rule) + '</span>' +
+           '<span class="status-pill status-' + d.severity + '" style="flex-shrink:0;">' + d.severity + '</span>' +
+           '<span>' + escapeHtml(d.detail) + '</span></div>';
+}
+
+function renderSite(s) {
+    var html = '<div class="site-card overall-' + s.overall + '" id="site-card-' + escapeHtml(s.station_id) + '">';
+    html += '<div class="site-head"><span class="icao">' + escapeHtml(s.station_id) + '</span>' +
+            '<span class="status-pill status-' + s.overall + '">' + s.overall + '</span>' +
+            '<span class="age">' + (s.metar_age ? 'METAR ' + s.metar_age + ' old' : 'no recent METAR') + '</span></div>';
+    if (s.taf_text) {
+        html += '<div class="wx-row"><span class="lbl">' + escapeHtml(s.taf_source || 'TAF') + '</span>' + escapeHtml(s.taf_text) + '</div>';
+    } else {
+        html += '<div class="wx-row"><span class="lbl">TAF</span>none available</div>';
+    }
+    if (s.metar_text) {
+        html += '<div class="wx-row"><span class="lbl">METAR</span>' + escapeHtml(s.metar_text) + '</div>';
+    }
+    if (s.divergences && s.divergences.length) {
+        html += s.divergences.map(renderDivergence).join('');
+    } else {
+        html += '<div class="no-divergence">No divergence from forecast detected.</div>';
+    }
+    html += '</div>';
+    return html;
+}
+
+function renderQuickLookTile(s) {
+    var n = (s.divergences || []).length;
+    return '<div class="quicklook-tile dot-' + s.overall + '" onclick="scrollToSite(\'' +
+           escapeHtml(s.station_id).replace(/'/g, "\\'") + '\')">' +
+           '<span class="dot"></span>' + escapeHtml(s.station_id) +
+           (n ? '<span class="count">' + n + ' flag' + (n > 1 ? 's' : '') + '</span>' : '') +
+           '</div>';
+}
+
+function scrollToSite(icao) {
+    var card = document.getElementById('site-card-' + icao);
+    if (!card) return;
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    card.classList.add('flash');
+    setTimeout(function() { card.classList.remove('flash'); }, 1600);
+}
+
+function renderResult(data) {
+    document.getElementById('clusterOverall').innerHTML =
+        '<span class="status-pill status-' + data.overall + '">' + data.overall + '</span>';
+    document.getElementById('quickLookRow').innerHTML = data.sites.map(renderQuickLookTile).join('');
+    document.getElementById('sitesList').innerHTML = data.sites.map(renderSite).join('');
+}
+
+function loadCluster() {
+    // Polling tick for whichever mode is active -- presets and already-saved
+    // ad hoc missions both just re-GET; the one-time save POST happens in
+    // saveAndWatchMission()/loadSavedMission(), not here.
+    if (!activeKey && !activeMissionId) return;
+    document.getElementById('loadingMsg').style.display = 'block';
+    document.getElementById('errorMsg').style.display = 'none';
+
+    var url = activeMissionId
+        ? '/CAP_WxCOP/api/missionwatch/mission/' + encodeURIComponent(activeMissionId)
+        : '/CAP_WxCOP/api/missionwatch/evaluate/' + encodeURIComponent(activeKey);
+
+    fetch(url)
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            document.getElementById('loadingMsg').style.display = 'none';
+            if (data.error) {
+                document.getElementById('errorMsg').textContent = data.error;
+                document.getElementById('errorMsg').style.display = 'block';
+                return;
+            }
+            renderResult(data);
+        })
+        .catch(function(e) {
+            document.getElementById('loadingMsg').style.display = 'none';
+            document.getElementById('errorMsg').textContent = 'Fetch failed: ' + e;
+            document.getElementById('errorMsg').style.display = 'block';
+        });
+}
+
+(function initFromUrl() {
+    var params = new URLSearchParams(location.search);
+    var cluster = params.get('cluster');
+    var missionId = params.get('mission_id');
+    if (cluster) {
+        watchCluster(cluster, true);
+    } else if (missionId) {
+        loadSavedMission(missionId, true);
+    }
+})();
+</script>
+</body>
+</html>

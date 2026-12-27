@@ -280,6 +280,18 @@ try:
 except Exception as e:
     print(f"⚠ Could not load MEF builder: {e}")
 
+# MISSIONWATCH — real-time divergence monitoring for an in-progress mission
+# (DAFI 15-129 Sec 4.2), distinct from MEF's pre-mission briefing. Reuses
+# mef_engine.py's TAF/METAR parsing + mef_clusters.py presets; adds
+# forecast-vs-observed wind/altimeter checks and PIREP-vs-AIRMET icing/
+# turbulence checks (scripts/missionwatch_engine.py).
+try:
+    from missionwatch_api import missionwatch_api
+    app.register_blueprint(missionwatch_api, url_prefix='')
+    print("✓ MISSIONWATCH registered at /CAP_WxCOP/missionwatch")
+except Exception as e:
+    print(f"⚠ Could not load MISSIONWATCH: {e}")
+
 # ============================================================================
 # MAIN ROUTES - Professional Production Interface
 # ============================================================================
