@@ -135,6 +135,10 @@
         <div class="panel">
             <h2>Preset / Mission</h2>
             <div class="preset-row" id="presetRow">
+                <div class="form-field" style="margin-right:6px;">
+                    <label>Mission number</label>
+                    <input type="text" id="missionId" placeholder="e.g. 27-A-0001" required style="text-transform:uppercase; width:130px;">
+                </div>
                 {% for key, label, mtype in presets %}
                 <button class="preset-btn" data-preset="{{ key }}" onclick="selectPreset('{{ key }}')">{{ label }}</button>
                 {% endfor %}
@@ -158,10 +162,6 @@
                             <option value="capr7010_corporate" selected>Corporate (IFR-capable release tiers)</option>
                             <option value="capr7010_afam">AFAM (VFR-only gate, 15kt flat crosswind cap)</option>
                         </select>
-                    </div>
-                    <div class="form-field">
-                        <label>Mission number (optional)</label>
-                        <input type="text" id="missionId" placeholder="e.g. 27-A-0001" style="text-transform:uppercase; width:130px;">
                     </div>
                 </div>
 
@@ -617,6 +617,8 @@ function windowParams() {
 async function buildMef() {
     showError('');
     if (!currentSelection) { showError('Pick a preset or MISSION first.'); return; }
+    const missionId = document.getElementById('missionId').value.trim().toUpperCase();
+    if (!missionId) { showError('Mission number is required.'); return; }
     const win = windowParams();
     try {
         let data;
@@ -624,7 +626,6 @@ async function buildMef() {
             const primary = document.getElementById('missionPrimary').value.trim().toUpperCase();
             const missionName = document.getElementById('missionName').value.trim();
             const criteria = document.getElementById('missionCriteria').value;
-            const missionId = document.getElementById('missionId').value.trim().toUpperCase();
             if (!primary) { showError('Primary / home field (ICAO) is required for a MISSION.'); return; }
 
             let route = null, satellites = null;
@@ -651,11 +652,11 @@ async function buildMef() {
                 shareDiv.textContent = '';
             }
         } else {
-            const qs = new URLSearchParams(win);
+            const qs = new URLSearchParams({ ...win, mission_id: missionId });
             const r = await fetch(`/CAP_WxCOP/api/mef/preset/${currentSelection}?${qs}`);
             data = await parseJsonResponse(r);
             if (!r.ok) throw new Error(data.error || 'Build failed');
-            lastParams = { preset: currentSelection, ...win };
+            lastParams = { preset: currentSelection, mission_id: missionId, ...win };
         }
         renderResults(data);
     } catch (err) {

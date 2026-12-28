@@ -78,8 +78,17 @@ def _mission_from_request(args):
         preset = get_preset(key)
         if not preset:
             raise ValueError(f'Unknown preset {key!r}')
+        # The interactive page now requires a real mission number (even for
+        # RPP/NESA) and sends it as mission_id -- prefer that over the bare
+        # preset key so load_prior()'s archive comparison and the PDF/email
+        # filename are keyed by the real-world mission, not just "whichever
+        # training cluster this is." Falls back to the preset key when
+        # mission_id isn't given, since ArcGIS Enterprise's GeoJSON layer
+        # URLs (api_build_preset_geojson) hit this same path without one and
+        # must keep working unchanged.
+        mission_id = (args.get('mission_id') or '').strip() or key
         mission = mef_engine.build_mission(
-            preset['primary'], preset['satellites'], mission_id=key, mission_name=preset['label'],
+            preset['primary'], preset['satellites'], mission_id=mission_id, mission_name=preset['label'],
             header=preset.get('header', 'Civil Air Patrol'), criteria_name=preset.get('criteria', 'capr7010_afam'),
             window_start=preset.get('window_start', '1300'), window_end=preset.get('window_end', '2200'),
             syllabus=preset.get('syllabus', ''), program_constraint=preset.get('program_constraint', ''))

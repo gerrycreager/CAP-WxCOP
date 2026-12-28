@@ -1632,7 +1632,7 @@ def _cell(s):
 def render_md(rep):
     m = rep["meta"]
     L = ["# %s — %s (%s)" % (m["header"], m["title"], m["product_type"]), "",
-         "**%s**  " % m["site"],
+         "**%s**%s  " % (m["site"], ("  |  **MISSION #** %s" % m["mission_id"]) if m.get("mission_id") else ""),
          "**ISSUED** %s  |  **VALID** %s (%s)  |  **TAF USED** %s  " % (m["issued"], m["valid"], m["date"], m["taf"]),
          "**CRITERIA** %s" % m["criteria"], ""]
     for s in rep["sections"]:
@@ -1677,9 +1677,12 @@ def render_body_html(rep):
     embedding directly into the WxCOP page template (which supplies its own
     chrome and a shared <style> matching weather_impacts.html)."""
     m = rep["meta"]
+    site_line = _html.escape(m["site"])
+    if m.get("mission_id"):
+        site_line += " &nbsp;|&nbsp; <b>MISSION #</b> %s" % _html.escape(m["mission_id"])
     o = ["<h1>%s — %s (%s)</h1>" % (_html.escape(m["header"]), _html.escape(m["title"]), _html.escape(m["product_type"])),
          "<div class='mef-meta'><b>%s</b><br><b>ISSUED</b> %s &nbsp;|&nbsp; <b>VALID</b> %s (%s) &nbsp;|&nbsp; <b>TAF USED</b> %s<br><b>CRITERIA</b> %s</div>" %
-         tuple(_html.escape(x) for x in (m["site"], m["issued"], m["valid"], m["date"], m["taf"], m["criteria"]))]
+         ((site_line,) + tuple(_html.escape(x) for x in (m["issued"], m["valid"], m["date"], m["taf"], m["criteria"])))]
     for s in rep["sections"]:
         o.append("<h2>%s</h2>" % _html.escape(s["title"]))
         for p in s["paras"]:
@@ -1731,10 +1734,13 @@ def render_pdf(rep):
         return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", _html.escape(s))
 
     m = rep["meta"]
+    site_line = _html.escape(m["site"])
+    if m.get("mission_id"):
+        site_line += " &nbsp; | &nbsp; <b>MISSION #</b> %s" % _html.escape(m["mission_id"])
     story = [
         Paragraph("%s — %s (%s)" % tuple(_html.escape(x) for x in (m["header"], m["title"], m["product_type"])), h1),
         Paragraph("<b>%s</b><br/><b>ISSUED</b> %s &nbsp; | &nbsp; <b>VALID</b> %s (%s) &nbsp; | &nbsp; <b>TAF USED</b> %s<br/><b>CRITERIA</b> %s" %
-                  tuple(_html.escape(x) for x in (m["site"], m["issued"], m["valid"], m["date"], m["taf"], m["criteria"])), meta),
+                  ((site_line,) + tuple(_html.escape(x) for x in (m["issued"], m["valid"], m["date"], m["taf"], m["criteria"]))), meta),
         Spacer(1, 6),
     ]
     for s in rep["sections"]:
