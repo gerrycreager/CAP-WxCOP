@@ -159,29 +159,53 @@
                             <option value="capr7010_afam">AFAM (VFR-only gate, 15kt flat crosswind cap)</option>
                         </select>
                     </div>
-                </div>
-
-                <div class="form-field" style="margin-bottom:10px;">
-                    <label>Route of flight (ordered legs out of the home field -- waypoint may be an airport, NAVAID, or fix/intersection ID)</label>
-                    <div id="routeLegHeader" class="route-leg-row route-leg-header">
-                        <span class="leg-num"></span>
-                        <span>Waypoint</span><span>Alt (ft)</span><span>Ref</span><span>TAS (kt)</span>
-                        <span>ETE (min)</span><span>On-station (min)</span><span></span>
+                    <div class="form-field">
+                        <label>Mission number (optional)</label>
+                        <input type="text" id="missionId" placeholder="e.g. 27-A-0001" style="text-transform:uppercase; width:130px;">
                     </div>
-                    <div id="routeLegs"></div>
-                    <button type="button" class="secondary-btn" style="margin-top:6px; align-self:flex-start; width:auto;" onclick="addRouteLeg()">+ Add leg</button>
-                    <div style="font-size:11px; color:#777; margin-top:4px;">ETE is optional -- leave blank to compute it from great-circle distance and TAS. Alt/Ref optional; AGL is only known where the waypoint has a published elevation (airports, NAVAIDs) -- fixes/intersections have no terrain data yet.</div>
                 </div>
 
                 <div class="form-row">
                     <div class="form-field">
-                        <label>Return ETE to home (min)</label>
-                        <input type="number" id="missionReturnEte" placeholder="auto from TAS" min="0" style="width:120px;">
+                        <label>Mission profile</label>
+                        <div style="display:flex; gap:8px;">
+                            <button type="button" class="preset-btn active" id="shapeLegsBtn" onclick="selectMissionShape('legs')">Route of flight (legs)</button>
+                            <button type="button" class="preset-btn" id="shapeHubBtn" onclick="selectMissionShape('hub')">Hub + outlying airfields (no legs)</button>
+                        </div>
                     </div>
-                    <div class="form-field">
-                        <label>Return TAS (kt)</label>
-                        <input type="number" id="missionReturnTas" placeholder="e.g. 120" min="0" style="width:100px;">
+                </div>
+
+                <div id="routeShapeFields">
+                    <div class="form-field" style="margin-bottom:10px;">
+                        <label>Route of flight (ordered legs out of the home field -- waypoint may be an airport, NAVAID, or fix/intersection ID)</label>
+                        <div id="routeLegHeader" class="route-leg-row route-leg-header">
+                            <span class="leg-num"></span>
+                            <span>Waypoint</span><span>Alt (ft)</span><span>Ref</span><span>TAS (kt)</span>
+                            <span>ETE (min)</span><span>On-station (min)</span><span></span>
+                        </div>
+                        <div id="routeLegs"></div>
+                        <button type="button" class="secondary-btn" style="margin-top:6px; align-self:flex-start; width:auto;" onclick="addRouteLeg()">+ Add leg</button>
+                        <div style="font-size:11px; color:#777; margin-top:4px;">ETE is optional -- leave blank to compute it from great-circle distance and TAS. Alt/Ref optional; AGL is only known where the waypoint has a published elevation (airports, NAVAIDs) -- fixes/intersections have no terrain data yet.</div>
                     </div>
+
+                    <div class="form-row">
+                        <div class="form-field">
+                            <label>Return ETE to home (min)</label>
+                            <input type="number" id="missionReturnEte" placeholder="auto from TAS" min="0" style="width:120px;">
+                        </div>
+                        <div class="form-field">
+                            <label>Return TAS (kt)</label>
+                            <input type="number" id="missionReturnTas" placeholder="e.g. 120" min="0" style="width:100px;">
+                        </div>
+                    </div>
+                </div>
+
+                <div id="hubShapeFields" style="display:none;">
+                    <div class="form-field" style="margin-bottom:10px;">
+                        <label>Outlying airfields (comma-separated ICAOs -- e.g. Flight Academy, RPP/NESA-style fixed-field missions with no sequential route)</label>
+                        <input type="text" id="missionSatellites" placeholder="KOVO, KMQJ, KSER" style="text-transform:uppercase; width:100%;">
+                    </div>
+                    <div id="missionShareLink" style="font-size:12px; color:#2c5f41; margin-bottom:10px;"></div>
                 </div>
             </div>
 
@@ -458,6 +482,47 @@ async function requestGtEmail() {
     }
 }
 
+let missionShape = 'legs';
+
+function selectMissionShape(shape) {
+    missionShape = shape;
+    document.getElementById('shapeLegsBtn').classList.toggle('active', shape === 'legs');
+    document.getElementById('shapeHubBtn').classList.toggle('active', shape === 'hub');
+    document.getElementById('routeShapeFields').style.display = (shape === 'legs') ? 'block' : 'none';
+    document.getElementById('hubShapeFields').style.display = (shape === 'hub') ? 'block' : 'none';
+    if (shape === 'legs' && document.getElementById('routeLegs').children.length === 0) {
+        addRouteLeg();
+    }
+}
+
+function updateMissionUrl(missionId) {
+    const url = new URL(window.location.href);
+    url.search = '';
+    if (missionId) url.searchParams.set('mission_id', missionId);
+    window.history.pushState({}, '', url);
+}
+
+async function loadSavedMission(missionId, skipUrlUpdate) {
+    showError('');
+    selectPreset('MISSION');
+    selectMissionShape('hub');
+    document.getElementById('missionId').value = missionId;
+    try {
+        const r = await fetch(`/CAP_WxCOP/api/mef/mission/${encodeURIComponent(missionId)}`);
+        const data = await parseJsonResponse(r);
+        if (!r.ok) throw new Error(data.error || 'Could not load saved mission');
+        document.getElementById('missionPrimary').value = data.primary;
+        document.getElementById('missionName').value = data.mission_name || '';
+        document.getElementById('missionSatellites').value = data.satellites.join(', ');
+        document.getElementById('missionShareLink').textContent = `Shareable link: ${window.location.origin}${window.location.pathname}?mission_id=${missionId}`;
+        if (!skipUrlUpdate) updateMissionUrl(missionId);
+        lastParams = { _isMission: true, primary: data.primary, route: '', mission_name: data.mission_name || '', criteria: document.getElementById('missionCriteria').value, ...windowParams() };
+        renderResults(data);
+    } catch (err) {
+        showError(err.message);
+    }
+}
+
 function routeLegRowHtml(n) {
     return `<div class="route-leg-row" data-leg>
         <span class="leg-num">${n}.</span>
@@ -524,17 +589,32 @@ async function buildMef() {
             const primary = document.getElementById('missionPrimary').value.trim().toUpperCase();
             const missionName = document.getElementById('missionName').value.trim();
             const criteria = document.getElementById('missionCriteria').value;
+            const missionId = document.getElementById('missionId').value.trim().toUpperCase();
             if (!primary) { showError('Primary / home field (ICAO) is required for a MISSION.'); return; }
-            const { route, error } = collectRoute();
-            if (error) { showError(error); return; }
+
+            let route = null, satellites = null;
+            if (missionShape === 'hub') {
+                satellites = document.getElementById('missionSatellites').value.split(',').map(s => s.trim().toUpperCase()).filter(s => s);
+            } else {
+                const collected = collectRoute();
+                if (collected.error) { showError(collected.error); return; }
+                route = collected.route;
+            }
             const routeJson = route ? JSON.stringify(route) : '';
-            const body = { primary, route, mission_name: missionName, criteria, ...win };
+            const body = { primary, route, satellites, mission_name: missionName, criteria, mission_id: missionId, ...win };
             const r = await fetch('/CAP_WxCOP/api/mef/mission', {
                 method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
             });
             data = await parseJsonResponse(r);
             if (!r.ok) throw new Error(data.error || 'Build failed');
             lastParams = { _isMission: true, primary, route: routeJson, mission_name: missionName, criteria, ...win };
+            const shareDiv = document.getElementById('missionShareLink');
+            if (missionShape === 'hub' && missionId) {
+                shareDiv.textContent = `Saved. Shareable link: ${window.location.origin}${window.location.pathname}?mission_id=${missionId}`;
+                updateMissionUrl(missionId);
+            } else {
+                shareDiv.textContent = '';
+            }
         } else {
             const qs = new URLSearchParams(win);
             const r = await fetch(`/CAP_WxCOP/api/mef/preset/${currentSelection}?${qs}`);
@@ -585,6 +665,12 @@ async function requestEmail() {
         resultEl.textContent = err.message;
     }
 }
+
+(function initFromUrl() {
+    const params = new URLSearchParams(window.location.search);
+    const missionId = params.get('mission_id');
+    if (missionId) loadSavedMission(missionId, true);
+})();
 </script>
 </body>
 </html>

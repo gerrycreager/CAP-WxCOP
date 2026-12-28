@@ -24,6 +24,9 @@ Routes:
   GET  /api/mef/presets            List configured presets
   GET  /api/mef/preset/<key>       Build MEF for a preset (HTML fragment)
   POST /api/mef/mission            Build MEF for an ad hoc mission
+  GET  /api/mef/mission/<id>       Reload a saved no-legs ad hoc mission by
+                                    Mission Number (shares observations.
+                                    missionwatch_missions with MISSIONWATCH)
   GET  /api/mef/pdf                PDF (preset or ad hoc, via query params)
   POST /api/mef/email-request      On-demand single-send emailed snapshot
 """
@@ -44,6 +47,7 @@ from auth import login_required_json
 from scripts.mef_clusters import PRESETS, get_preset, preset_list
 from scripts import mef_engine
 from scripts import ground_team_mef
+from scripts.missionwatch_engine import save_mission as _mw_save_mission, load_mission as _mw_load_mission
 from incident_archive import _parse_mgrs_or_usng  # same MGRS/USNG grid parser the Incident Archive page uses
 
 log = logging.getLogger(__name__)
@@ -84,7 +88,7 @@ def _mission_from_request(args):
     primary = (args.get('primary') or '').strip().upper()
     if not primary:
         raise ValueError('Either preset or primary field is required')
-    raw_sats = args.get('satellites', [])
+    raw_sats = args.get('satellites') or []
     satellites = (raw_sats if isinstance(raw_sats, list) else raw_sats.split(','))
     satellites = [s.strip().upper() for s in satellites if s.strip()]
 
@@ -119,6 +123,16 @@ def _mission_from_request(args):
         route = {'legs': legs, 'return_ete_min': _int_or_none(route.get('return_ete_min')),
                  'return_airspeed_kt': _int_or_none(route.get('return_airspeed_kt'))} if legs else None
 
+    # Mission Number save/reload -- only for the no-legs hub+satellite
+    # shape (shares observations.missionwatch_missions with MISSIONWATCH,
+    # same table/format, see missionwatch_engine.save_mission()). Route/leg
+    # missions keep mission_id as a label only -- legs carry ETE/altitude/
+    # on-station data that table doesn't have room for.
+    mission_id = (args.get('mission_id') or '').strip()
+    if mission_id and not route:
+        _mw_save_mission(mission_id, primary, satellites,
+                          mission_name=args.get('mission_name') or None)
+
     # Ad hoc MISSION defaults to the IFR-capable corporate (non-AFAM) profile,
     # not the AFAM VFR-only gate the RPP/NESA presets use -- confirmed this
     # matters: a real-world test mission (KDFW) came back RED purely from
@@ -127,7 +141,7 @@ def _mission_from_request(args):
     # can pick AFAM for an AFAM real-world mission when that's the case.
     mission = mef_engine.build_mission(
         primary, satellites,
-        mission_id=(args.get('mission_id') or '').strip(),
+        mission_id=mission_id,
         mission_name=args.get('mission_name') or f'Mission -- {primary}',
         header=args.get('header') or 'Civil Air Patrol',
         criteria_name=args.get('criteria') or 'capr7010_corporate',
@@ -314,6 +328,27 @@ def api_build_mission():
         return jsonify({'error': str(e)}), 400
     except Exception as e:
         log.exception('Error building mission MEF')
+        return jsonify({'error': str(e)}), 500
+
+
+@mef_api.route('/api/mef/mission/<mission_id>', methods=['GET'])
+def api_build_saved_mission(mission_id):
+    """Reload a no-legs ad hoc mission previously saved via api_build_mission
+    (shares observations.missionwatch_missions with MISSIONWATCH -- a
+    mission number saved in either tool is reloadable from both)."""
+    try:
+        saved = _mw_load_mission(mission_id)
+        args = {'mission_id': saved['mission_id'], 'mission_name': saved['mission_name'],
+                'primary': saved['primary_icao'], 'satellites': saved['satellites']}
+        rep = _generate_from_request(args)
+        return jsonify({'html': mef_engine.render_body_html(rep), 'overall': rep['overall'],
+                        'meta': rep['meta'], 'notes': rep['notes'],
+                        'primary': saved['primary_icao'], 'satellites': saved['satellites'],
+                        'mission_name': saved['mission_name'] or ''})
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        log.exception('Error reloading saved mission MEF')
         return jsonify({'error': str(e)}), 500
 
 
