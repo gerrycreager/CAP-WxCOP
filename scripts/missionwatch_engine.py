@@ -222,6 +222,8 @@ def evaluate_site(icao, now, model_batch, hazards, conn):
 
     return {
         "station_id": icao,
+        "lat": lat,
+        "lon": lon,
         "taf_text": taf_text,
         "taf_source": taf_src,
         "metar_text": metar_text,

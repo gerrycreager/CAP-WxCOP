@@ -5,6 +5,7 @@
     <link rel="icon" href="data:,">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CAP MISSIONWATCH</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { font-family: Arial, sans-serif; color: #222; background: #f4f6f5; padding-top: 44px; }
@@ -101,6 +102,47 @@
 
         #loadingMsg, #emptyMsg { font-size: 13px; color: #888; padding: 10px 0; }
         #errorMsg { font-size: 13px; color: #c62828; padding: 10px 0; display: none; }
+
+        #missionPanelCollapsed { align-items: center; gap: 12px; }
+        #missionPanelCollapsed .label { font-size: 14px; font-weight: 700; color: #1a3a2a; }
+        #missionPanelCollapsed button { margin-left: auto; }
+
+        #mapDashboard {
+            display: flex; gap: 12px; margin-bottom: 14px;
+            height: calc(100vh - 150px); min-height: 420px;
+        }
+        #mapPane {
+            flex: 2; min-width: 0; background: white; border: 1px solid #ddd; border-radius: 6px;
+            overflow: hidden; display: flex; flex-direction: column; position: relative;
+        }
+        #missionMap { flex: 1; min-height: 0; }
+        .map-toggles {
+            display: flex; gap: 14px; flex-wrap: wrap; padding: 8px 12px;
+            border-top: 1px solid #eee; background: #fafafa; font-size: 12.5px;
+        }
+        .map-toggle-label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+        .map-toggle-label input { cursor: pointer; }
+        .site-marker-label {
+            background: rgba(255,255,255,0.9); border: 1px solid #999; border-radius: 3px;
+            font-size: 11px; font-weight: 700; padding: 1px 4px;
+        }
+        #wwaMapLegend {
+            position: absolute; bottom: 10px; left: 10px; background: rgba(255,255,255,0.92);
+            border: 1px solid #ccc; border-radius: 4px; padding: 6px 8px; font-size: 10.5px;
+            max-width: 220px; z-index: 500; display: none;
+        }
+        #wwaMapLegend.visible { display: block; }
+        #wwaMapLegend .wl-row { display: flex; align-items: center; gap: 5px; margin: 2px 0; }
+        #wwaMapLegend .wl-swatch { width: 14px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+
+        #quickLookCol {
+            flex: 1; min-width: 220px; background: white; border: 1px solid #ddd; border-radius: 6px;
+            padding: 14px; overflow-y: auto; display: flex; flex-direction: column;
+        }
+        #quickLookCol h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em;
+                            color: #2c5f41; margin-bottom: 10px; display: flex; align-items: center; }
+        #quickLookCol .quicklook-row { flex-direction: column; }
+        #quickLookCol .quicklook-tile { width: 100%; }
     </style>
 </head>
 <body>
@@ -111,52 +153,72 @@
     </div>
 
     <div class="wrap">
-        <div class="panel">
-            <h2>Mission</h2>
-            <p class="sub">
-                Real-time monitoring of an in-progress mission (DAFI 15-129 Sec 4.2) --
-                distinct from the <a href="/CAP_WxCOP/mef">MEF page</a>'s pre-mission briefing.
-                Flags where current conditions have diverged from what was forecast.
-            </p>
-            <div class="preset-row" id="clusterRow">
-                {% for key, label, mtype in clusters %}
-                <button class="preset-btn" data-key="{{ key }}">{{ label }}</button>
-                {% endfor %}
-                <button class="preset-btn" id="missionBtn" data-key="MISSION">MISSION (real-world)</button>
-            </div>
+        <div class="panel" id="missionPanel">
+            <div id="missionPanelExpanded">
+                <h2>Mission</h2>
+                <p class="sub">
+                    Real-time monitoring of an in-progress mission (DAFI 15-129 Sec 4.2) --
+                    distinct from the <a href="/CAP_WxCOP/mef">MEF page</a>'s pre-mission briefing.
+                    Flags where current conditions have diverged from what was forecast.
+                </p>
+                <div class="preset-row" id="clusterRow">
+                    {% for key, label, mtype in clusters %}
+                    <button class="preset-btn" data-key="{{ key }}">{{ label }}</button>
+                    {% endfor %}
+                    <button class="preset-btn" id="missionBtn" data-key="MISSION">MISSION (real-world)</button>
+                </div>
 
-            <div id="missionFields" style="display:none; margin-top:10px;">
-                <div class="form-row">
-                    <div class="form-field">
-                        <label>Mission ID (CAP mission number)</label>
-                        <input type="text" id="missionId" placeholder="e.g. 27-A-0001" style="text-transform:uppercase;">
+                <div id="missionFields" style="display:none; margin-top:10px;">
+                    <div class="form-row">
+                        <div class="form-field">
+                            <label>Mission ID (CAP mission number)</label>
+                            <input type="text" id="missionId" placeholder="e.g. 27-A-0001" style="text-transform:uppercase;">
+                        </div>
+                        <div class="form-field">
+                            <label>Mission name</label>
+                            <input type="text" id="missionName" placeholder="e.g. Post-storm survey">
+                        </div>
+                        <div class="form-field">
+                            <label>Primary / home field (ICAO)</label>
+                            <input type="text" id="missionPrimary" placeholder="KxxX" style="text-transform:uppercase;">
+                        </div>
                     </div>
-                    <div class="form-field">
-                        <label>Mission name</label>
-                        <input type="text" id="missionName" placeholder="e.g. Post-storm survey">
+                    <div class="form-field" style="margin-bottom:10px;">
+                        <label>Satellite fields (comma-separated ICAOs)</label>
+                        <input type="text" id="missionSatellites" placeholder="KxxX, KxxX, KxxX">
                     </div>
-                    <div class="form-field">
-                        <label>Primary / home field (ICAO)</label>
-                        <input type="text" id="missionPrimary" placeholder="KxxX" style="text-transform:uppercase;">
-                    </div>
+                    <button type="button" class="primary-btn" id="missionWatchBtn">Watch this mission</button>
+                    <div id="missionShareLink" style="font-size:11.5px; color:#777; margin-top:6px; display:none;"></div>
                 </div>
-                <div class="form-field" style="margin-bottom:10px;">
-                    <label>Satellite fields (comma-separated ICAOs)</label>
-                    <input type="text" id="missionSatellites" placeholder="KxxX, KxxX, KxxX">
+            </div>
+            <div id="missionPanelCollapsed" style="display:none;">
+                <span class="label" id="collapsedLabel"></span>
+                <span id="collapsedOverall"></span>
+                <button type="button" class="preset-btn" id="changeMissionBtn">Change mission</button>
+            </div>
+        </div>
+
+        <div id="mapDashboard" style="display:none;">
+            <div id="mapPane">
+                <div id="missionMap"></div>
+                <div id="wwaMapLegend"><div class="wl-title" style="font-weight:700;margin-bottom:2px;">Active WWA</div><div id="wwaMapLegendItems"></div></div>
+                <div class="map-toggles">
+                    <label class="map-toggle-label"><input type="checkbox" id="toggleRadar"> Radar</label>
+                    <label class="map-toggle-label"><input type="checkbox" id="toggleLightning"> Lightning</label>
+                    <label class="map-toggle-label"><input type="checkbox" id="toggleWwa"> NWS Watches/Warnings</label>
+                    <label class="map-toggle-label"><input type="checkbox" id="toggleAirmet"> AIRMET/SIGMET</label>
                 </div>
-                <button type="button" class="primary-btn" id="missionWatchBtn">Watch this mission</button>
-                <div id="missionShareLink" style="font-size:11.5px; color:#777; margin-top:6px; display:none;"></div>
+            </div>
+            <div id="quickLookCol">
+                <h2>Sites <span id="clusterOverall"></span></h2>
+                <div id="loadingMsg" style="display:none;">Loading...</div>
+                <div id="errorMsg"></div>
+                <div class="quicklook-row" id="quickLookRow"></div>
             </div>
         </div>
 
         <div class="panel" id="sitesPanel" style="display:none;">
-            <h2 style="display:flex;align-items:center;">
-                Sites
-                <span id="clusterOverall"></span>
-            </h2>
-            <div id="loadingMsg" style="display:none;">Loading...</div>
-            <div id="errorMsg"></div>
-            <div class="quicklook-row" id="quickLookRow"></div>
+            <h2>Site Details</h2>
             <div id="sitesList"></div>
         </div>
 
@@ -173,6 +235,7 @@
         </div>
     </div>
 
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 var activeKey = null;        // preset cluster key, polled via GET /evaluate/<key>
 var activeMissionId = null;  // saved ad hoc mission, polled via GET /mission/<id>
@@ -183,6 +246,185 @@ function tick() {
     document.getElementById('tbUtc').textContent = new Date().toISOString().slice(0,16).replace('T',' ') + 'Z';
 }
 tick(); setInterval(tick, 1000);
+
+// ── Mission panel collapse/expand ──────────────────────────────────────
+function setMissionActive(labelHtml, overallHtml) {
+    document.getElementById('missionPanelExpanded').style.display = 'none';
+    document.getElementById('missionPanelCollapsed').style.display = 'flex';
+    document.getElementById('collapsedLabel').innerHTML = labelHtml;
+    document.getElementById('collapsedOverall').innerHTML = overallHtml || '';
+    document.getElementById('mapDashboard').style.display = 'flex';
+}
+function setMissionInactive() {
+    document.getElementById('missionPanelExpanded').style.display = 'block';
+    document.getElementById('missionPanelCollapsed').style.display = 'none';
+    document.getElementById('mapDashboard').style.display = 'none';
+    document.getElementById('sitesPanel').style.display = 'none';
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    activeKey = null;
+    activeMissionId = null;
+}
+document.getElementById('changeMissionBtn').addEventListener('click', function() {
+    setMissionInactive();
+    setActivePresetButton(null);
+    updateUrl({});
+});
+
+// ── Live situational map (radar/lightning/WWA/AIRMET-SIGMET + sites) ───
+var missionMap = null, siteMarkers = [];
+var radarLayer = null, lightningLayer = null, wwaLayer = null, airmetLayer = null;
+var wwaTimer = null, airmetTimer = null;
+
+function initMap() {
+    if (missionMap) return;
+    missionMap = L.map('missionMap', { zoomControl: true }).setView([39.5, -98.35], 4);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap', maxZoom: 18
+    }).addTo(missionMap);
+
+    document.getElementById('toggleRadar').addEventListener('change', function() {
+        if (this.checked) {
+            radarLayer = mrmsWmsLayer('composite').addTo(missionMap);
+        } else if (radarLayer) {
+            missionMap.removeLayer(radarLayer); radarLayer = null;
+        }
+    });
+    document.getElementById('toggleLightning').addEventListener('change', function() {
+        if (this.checked) {
+            lightningLayer = mrmsWmsLayer('lightning').addTo(missionMap);
+        } else if (lightningLayer) {
+            missionMap.removeLayer(lightningLayer); lightningLayer = null;
+        }
+    });
+    document.getElementById('toggleWwa').addEventListener('change', function() {
+        if (this.checked) {
+            loadWWA();
+            wwaTimer = setInterval(loadWWA, POLL_MS);
+        } else {
+            if (wwaLayer) { missionMap.removeLayer(wwaLayer); wwaLayer = null; }
+            if (wwaTimer) { clearInterval(wwaTimer); wwaTimer = null; }
+            document.getElementById('wwaMapLegend').classList.remove('visible');
+        }
+    });
+    document.getElementById('toggleAirmet').addEventListener('change', function() {
+        if (this.checked) {
+            loadAirmetSigmet();
+            airmetTimer = setInterval(loadAirmetSigmet, POLL_MS);
+        } else {
+            if (airmetLayer) { missionMap.removeLayer(airmetLayer); airmetLayer = null; }
+            if (airmetTimer) { clearInterval(airmetTimer); airmetTimer = null; }
+        }
+    });
+}
+
+function mrmsWmsLayer(product) {
+    // mrms_wms_api.py ignores the client LAYERS value and forces its own
+    // (see PRODUCT_CONFIG) -- `layers` here only needs to satisfy Leaflet's
+    // WMS layer, which requires the option to be set.
+    return L.tileLayer.wms('/CAP_WxCOP/api/mrms/wms', {
+        layers: product, product: product, format: 'image/png',
+        transparent: true, version: '1.1.1', opacity: 0.7, attribution: 'NOAA MRMS'
+    });
+}
+
+function siteColor(overall) {
+    return overall === 'ALERT' ? '#c62828' : overall === 'WATCH' ? '#c99a00' : '#2e7d32';
+}
+
+function updateMapSites(sites) {
+    initMap();
+    siteMarkers.forEach(function(m) { missionMap.removeLayer(m); });
+    siteMarkers = [];
+    var bounds = [];
+    sites.forEach(function(s) {
+        if (s.lat == null || s.lon == null) return;
+        var marker = L.circleMarker([s.lat, s.lon], {
+            radius: 9, weight: 2, color: '#333',
+            fillColor: siteColor(s.overall), fillOpacity: 0.9
+        }).addTo(missionMap);
+        marker.bindTooltip(s.station_id, {
+            permanent: true, direction: 'top', offset: [0, -8], className: 'site-marker-label'
+        });
+        marker.on('click', function() { scrollToSite(s.station_id); });
+        siteMarkers.push(marker);
+        bounds.push([s.lat, s.lon]);
+    });
+    if (bounds.length) missionMap.fitBounds(bounds, { padding: [40, 40], maxZoom: 10 });
+}
+
+function loadWWA() {
+    fetch('/CAP_WxCOP/api/weather-enhanced/wwa/active')
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            if (wwaLayer) { missionMap.removeLayer(wwaLayer); wwaLayer = null; }
+            var legendEl = document.getElementById('wwaMapLegend');
+            if (!data.features || !data.features.length) {
+                legendEl.classList.remove('visible');
+                return;
+            }
+            wwaLayer = L.layerGroup();
+            var seen = {}, legendHtml = '';
+            data.features.forEach(function(f) {
+                if (!f.geometry) return;
+                var color = f.properties.color || '#AAAAAA';
+                var label = f.properties.label || '';
+                var wfo   = f.properties.wfo || '';
+                var end   = f.properties.end_time
+                            ? new Date(f.properties.end_time).toUTCString().slice(17,22) + 'Z' : '';
+                L.geoJSON(f.geometry, {
+                    style: { color: color, weight: 2.5, opacity: 0.9, fillColor: color, fillOpacity: 0.15 }
+                }).bindPopup(
+                    '<b>' + escapeHtml(label) + '</b><br>WFO: ' + escapeHtml(wfo) +
+                    (end ? '<br>Expires: ' + end : '') +
+                    (f.properties.headline ? '<br><i style="font-size:0.85em">' +
+                        escapeHtml(f.properties.headline.substring(0,120)) + '</i>' : '')
+                ).addTo(wwaLayer);
+                var key = f.properties.phenomena + '.' + f.properties.significance;
+                if (!seen[key]) {
+                    seen[key] = true;
+                    legendHtml += '<div class="wl-row"><div class="wl-swatch" style="background:' +
+                        color + ';border-color:' + color + ';"></div><span>' + escapeHtml(label) + '</span></div>';
+                }
+            });
+            wwaLayer.addTo(missionMap);
+            document.getElementById('wwaMapLegendItems').innerHTML = legendHtml;
+            legendEl.classList.toggle('visible', !!legendHtml);
+        })
+        .catch(function(e) { console.error('WWA load error:', e); });
+}
+
+var AIRMET_PHENOM_COLORS = {
+    'TURB': '#FFA500', 'ICE': '#87CEEB', 'IFR': '#808080', 'MTN_OBSC': '#A0A0A0',
+    'LLWS': '#FF69B4', 'STG_SFC_WINDS': '#FF8C00', 'CONVECTIVE': '#FF0000',
+    'ASH': '#8B4513', 'TSGR': '#FF4500',
+};
+function loadAirmetSigmet() {
+    fetch('/CAP_WxCOP/api/airmet-sigmet/weather-hazards')
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            if (airmetLayer) { missionMap.removeLayer(airmetLayer); airmetLayer = null; }
+            var features = (data.features || []).filter(function(f) {
+                return f.geometry && f.geometry.type === 'Polygon';
+            });
+            if (!features.length) return;
+            airmetLayer = L.layerGroup();
+            features.forEach(function(f) {
+                var p = f.properties || {};
+                var color = p.color || AIRMET_PHENOM_COLORS[p.phenomenon] || '#808080';
+                var weight = p.type === 'SIGMET' ? 3 : 2;
+                L.geoJSON(f.geometry, {
+                    style: { color: color, weight: weight, opacity: 0.85, fillColor: color, fillOpacity: 0.15 }
+                }).bindPopup(
+                    '<b>' + escapeHtml(p.type || 'AIRMET') + (p.phenomenon ? ' -- ' + escapeHtml(p.phenomenon) : '') + '</b><br>' +
+                    (p.flight_levels ? 'Levels: ' + escapeHtml(p.flight_levels) + '<br>' : '') +
+                    (p.valid_until ? 'Valid until: ' + escapeHtml(String(p.valid_until)) + '<br>' : '') +
+                    (p.label ? escapeHtml(p.label) : '')
+                ).addTo(airmetLayer);
+            });
+            airmetLayer.addTo(missionMap);
+        })
+        .catch(function(e) { console.error('AIRMET/SIGMET load error:', e); });
+}
 
 function startPolling() {
     if (pollTimer) clearInterval(pollTimer);
@@ -206,6 +448,7 @@ function watchCluster(key, skipUrlUpdate) {
     activeMissionId = null;
     activeKey = key;
     document.getElementById('sitesPanel').style.display = 'block';
+    setMissionActive(escapeHtml(key));
     if (!skipUrlUpdate) updateUrl({ cluster: key });
     loadCluster();
     startPolling();
@@ -254,6 +497,7 @@ function saveAndWatchMission() {
             }
             activeKey = null;
             activeMissionId = data.mission_id;
+            setMissionActive(escapeHtml(data.mission_id));
             renderResult(data);
             updateUrl({ mission_id: data.mission_id });
             showShareLink(data.mission_id);
@@ -296,6 +540,7 @@ function loadSavedMission(missionId, skipUrlUpdate) {
             activeKey = null;
             activeMissionId = data.mission_id;
             document.getElementById('sitesPanel').style.display = 'block';
+            setMissionActive(escapeHtml(data.mission_id));
             renderResult(data);
             if (!skipUrlUpdate) updateUrl({ mission_id: data.mission_id });
             showShareLink(data.mission_id);
@@ -360,10 +605,12 @@ function scrollToSite(icao) {
 }
 
 function renderResult(data) {
-    document.getElementById('clusterOverall').innerHTML =
-        '<span class="status-pill status-' + data.overall + '">' + data.overall + '</span>';
+    var badge = '<span class="status-pill status-' + data.overall + '">' + data.overall + '</span>';
+    document.getElementById('clusterOverall').innerHTML = badge;
+    document.getElementById('collapsedOverall').innerHTML = badge;
     document.getElementById('quickLookRow').innerHTML = data.sites.map(renderQuickLookTile).join('');
     document.getElementById('sitesList').innerHTML = data.sites.map(renderSite).join('');
+    updateMapSites(data.sites);
 }
 
 function loadCluster() {
