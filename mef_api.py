@@ -359,12 +359,13 @@ def api_build_saved_mission(mission_id):
     try:
         saved = _mw_load_mission(mission_id)
         args = {'mission_id': saved['mission_id'], 'mission_name': saved['mission_name'],
-                'primary': saved['primary_icao'], 'satellites': saved['satellites']}
+                'primary': saved['primary_icao'], 'satellites': saved['satellites'],
+                'criteria': saved.get('criteria')}
         rep = _generate_from_request(args)
         return jsonify({'html': mef_engine.render_body_html(rep), 'overall': rep['overall'],
                         'meta': rep['meta'], 'notes': rep['notes'],
                         'primary': saved['primary_icao'], 'satellites': saved['satellites'],
-                        'mission_name': saved['mission_name'] or ''})
+                        'mission_name': saved['mission_name'] or '', 'criteria': saved.get('criteria') or ''})
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     except Exception as e:

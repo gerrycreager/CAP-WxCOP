@@ -522,6 +522,7 @@ async function loadSavedMission(missionId, skipUrlUpdate, quiet) {
         document.getElementById('missionPrimary').value = data.primary;
         document.getElementById('missionName').value = data.mission_name || '';
         document.getElementById('missionSatellites').value = data.satellites.join(', ');
+        if (data.criteria) document.getElementById('missionCriteria').value = data.criteria;
         document.getElementById('missionShareLink').textContent = `Shareable link: ${window.location.origin}${window.location.pathname}?mission_id=${missionId}`;
         if (!skipUrlUpdate) updateMissionUrl(missionId);
         lastParams = { _isMission: true, primary: data.primary, route: '', mission_name: data.mission_name || '', criteria: document.getElementById('missionCriteria').value, ...windowParams() };
@@ -532,24 +533,26 @@ async function loadSavedMission(missionId, skipUrlUpdate, quiet) {
 }
 
 // Typing a mission number and leaving the field looks it up and
-// autopopulates -- only in hub mode, where mission_id is a real lookup
-// key (saved via observations.missionwatch_missions). In legs mode it's
-// just a label, so a route/leg user typing one isn't force-switched or
-// shown a spurious "no saved mission" error.
+// autopopulates. Mission number now sits before the preset buttons (far
+// left), so the user types it before picking a mode at all -- a lookup
+// match needs to be able to switch itself into MISSION+hub mode, not just
+// populate fields once already there (loadSavedMission()'s non-quiet path
+// already does that switch, same as the ?mission_id= URL path).
 //
-// Enter = explicit intent: always try, show a real error if not found.
-// Tabbing/clicking away = passive: only auto-load into a still-empty
-// form, and say nothing if it's not found -- that's the normal case for
-// a brand-new mission number nobody has saved yet, not a mistake.
+// Enter = explicit intent: always try, switch mode on a match, show a
+// real error if not found.
+// Tabbing/clicking away = passive: don't clobber a preset/Ground Team the
+// user already picked, only auto-load into a still-empty form, and say
+// nothing if it's not found -- that's the normal case for a brand-new
+// mission number nobody has saved yet, not a mistake.
 document.getElementById('missionId').addEventListener('keydown', function(e) {
     if (e.key !== 'Enter') return;
     e.preventDefault();
-    if (missionShape !== 'hub') return;
     const missionId = this.value.trim().toUpperCase();
     if (missionId) loadSavedMission(missionId);
 });
 document.getElementById('missionId').addEventListener('blur', function() {
-    if (missionShape !== 'hub') return;
+    if (currentSelection && currentSelection !== 'MISSION') return;
     const missionId = this.value.trim().toUpperCase();
     if (!missionId) return;
     const primaryEl = document.getElementById('missionPrimary');
