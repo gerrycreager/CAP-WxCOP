@@ -502,15 +502,23 @@ function updateMissionUrl(missionId) {
     window.history.pushState({}, '', url);
 }
 
-async function loadSavedMission(missionId, skipUrlUpdate) {
-    showError('');
-    selectPreset('MISSION');
-    selectMissionShape('hub');
+async function loadSavedMission(missionId, skipUrlUpdate, quiet) {
+    if (!quiet) {
+        showError('');
+        selectPreset('MISSION');
+        selectMissionShape('hub');
+    }
     document.getElementById('missionId').value = missionId;
     try {
         const r = await fetch(`/CAP_WxCOP/api/mef/mission/${encodeURIComponent(missionId)}`);
         const data = await parseJsonResponse(r);
-        if (!r.ok) throw new Error(data.error || 'Could not load saved mission');
+        if (!r.ok) {
+            // quiet mode is the passive tab-away path -- "not found" there
+            // just means a brand-new, not-yet-saved mission number, which is
+            // the normal case, not an error worth interrupting the user for.
+            if (quiet) return;
+            throw new Error(data.error || 'Could not load saved mission');
+        }
         document.getElementById('missionPrimary').value = data.primary;
         document.getElementById('missionName').value = data.mission_name || '';
         document.getElementById('missionSatellites').value = data.satellites.join(', ');
@@ -519,9 +527,36 @@ async function loadSavedMission(missionId, skipUrlUpdate) {
         lastParams = { _isMission: true, primary: data.primary, route: '', mission_name: data.mission_name || '', criteria: document.getElementById('missionCriteria').value, ...windowParams() };
         renderResults(data);
     } catch (err) {
-        showError(err.message);
+        if (!quiet) showError(err.message);
     }
 }
+
+// Typing a mission number and leaving the field looks it up and
+// autopopulates -- only in hub mode, where mission_id is a real lookup
+// key (saved via observations.missionwatch_missions). In legs mode it's
+// just a label, so a route/leg user typing one isn't force-switched or
+// shown a spurious "no saved mission" error.
+//
+// Enter = explicit intent: always try, show a real error if not found.
+// Tabbing/clicking away = passive: only auto-load into a still-empty
+// form, and say nothing if it's not found -- that's the normal case for
+// a brand-new mission number nobody has saved yet, not a mistake.
+document.getElementById('missionId').addEventListener('keydown', function(e) {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (missionShape !== 'hub') return;
+    const missionId = this.value.trim().toUpperCase();
+    if (missionId) loadSavedMission(missionId);
+});
+document.getElementById('missionId').addEventListener('blur', function() {
+    if (missionShape !== 'hub') return;
+    const missionId = this.value.trim().toUpperCase();
+    if (!missionId) return;
+    const primaryEl = document.getElementById('missionPrimary');
+    const satEl = document.getElementById('missionSatellites');
+    if (primaryEl.value.trim() || satEl.value.trim()) return;
+    loadSavedMission(missionId, false, true);
+});
 
 function routeLegRowHtml(n) {
     return `<div class="route-leg-row" data-leg>
