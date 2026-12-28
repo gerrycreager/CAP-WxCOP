@@ -69,10 +69,15 @@ def _icing_layers(profile):
     for i, j in _group_consecutive(flagged):
         lo_t = min(lv["temp_c"] for lv in profile[i:j + 1])
         hi_t = max(lv["temp_c"] for lv in profile[i:j + 1])
+        # round() to int rather than "%.0f" on the floats directly -- a
+        # value like -0.4 formats as the confusing "-0" under %.0f (printf
+        # negative-zero), but round()'s int result has no signed zero.
+        lo_i, hi_i = round(lo_t), round(hi_t)
+        temp_desc = "%dC" % lo_i if lo_i == hi_i else "%d to %dC" % (lo_i, hi_i)
         layers.append({
             "rule": "icing", "severity": "WATCH",
             "bottom_ft": _ft(profile[i].get("height_m")), "top_ft": _ft(profile[j].get("height_m")),
-            "detail": "model sounding near-saturated, %.0f to %.0fC -- icing potential" % (lo_t, hi_t),
+            "detail": "model sounding near-saturated, %s -- icing potential" % temp_desc,
         })
     return layers
 
