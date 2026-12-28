@@ -25,6 +25,16 @@ forecast TEXT sequences in ways that need real meteorological judgment, not
 just threshold comparison -- deliberately not automated here. The page lists
 them as a manual-review reference instead of pretending to flag them.
 
+Also checks current METAR ceiling against CAPR 70-10's AFAM/VFR-only gate
+(see _ceiling_check()) -- not a Table A2.1 rule, and deliberately not a
+forecast-vs-observed divergence: a ceiling that's low but matches what the
+TAF already forecast would never trip the divergence checks above, even
+though it's a real, current go/no-go problem (the trigger case: KSEF on
+mission 27-T-3917, 1300-1600ft ceiling, correctly forecast, never flagged).
+Like the altimeter check, this is a current absolute-threshold check, not
+limited to reporting sites only -- it just has nothing to evaluate at a
+non-reporting outlying field, same as every other check here.
+
 Reuses mef_engine.py's existing TAF/METAR parsing and get_taf()/get_metar()
 fallback logic wholesale rather than re-implementing it -- this module only
 adds the forecast-vs-observed divergence layer and the PIREP/AIRMET tie-in.
@@ -60,6 +70,16 @@ WIND_SHIFT_MIN_KT = 15  # shift rule only applies when wind/gusts >= this
 ALT_HIGH_INHG = 31.00
 ALT_LOW_INHG = 28.00
 SEVERE_TURB_ICING = ("SEV", "SEV-EXTM", "EXTM")
+
+# MISSIONWATCH has no per-mission criteria profile of its own (ad hoc/saved
+# missions don't persist one -- see mef_api.py's _mission_from_request()),
+# so the ceiling check below always uses the AFAM/VFR-only gate rather than
+# CAPR 70-10's IFR-capable corporate release tiers (800ft FRO / 500ft SFRO).
+# Those assume a mission can legally continue under IFR; a VFR-only AFAM
+# sortie (the common case here, e.g. cadet Flight Academy missions) cannot,
+# so its real ceiling floor is the 1000ft VFR gate, not the IFR tiers.
+_CEILING_CRITERIA_NAME = "capr7010_afam"
+_ceiling_criteria_cache = None
 
 
 def _site_latlon(icao, conn):
@@ -146,6 +166,34 @@ def _altimeter_divergence(observed):
     return None
 
 
+def _ceiling_criteria():
+    global _ceiling_criteria_cache
+    if _ceiling_criteria_cache is None:
+        _ceiling_criteria_cache = me.load_criteria(_CEILING_CRITERIA_NAME)
+    return _ceiling_criteria_cache
+
+
+def _ceiling_check(observed):
+    """Absolute ceiling floor, not a forecast-vs-observed divergence (TAFs
+    carry ceiling too, but a non-reporting outlying field has no forecast
+    layer to diverge from either -- this still needs to fire for it)."""
+    cl = me.ceiling_of(observed.get("clouds"))
+    if cl is None:
+        return None
+    cov, ceil_ft = cl
+    crit = _ceiling_criteria()
+    vfr_min = crit["vfr_min_ceiling_ft"]
+    watch_lt = crit["advisory_ceil_lt"]
+    ceil_txt = "%s%03d" % (cov, ceil_ft // 100)
+    if ceil_ft < vfr_min:
+        return {"rule": "ceiling", "severity": "ALERT",
+                "detail": "ceiling %s below the %dft AFAM/VFR-only minimum" % (ceil_txt, vfr_min)}
+    if ceil_ft < watch_lt:
+        return {"rule": "ceiling", "severity": "WATCH",
+                "detail": "ceiling %s below the %dft local advisory threshold" % (ceil_txt, watch_lt)}
+    return None
+
+
 def _icing_turbulence_divergences(lat, lon, now, hazards, conn):
     out = []
     for p in _nearby_pireps(lat, lon, now, conn):
@@ -215,6 +263,9 @@ def evaluate_site(icao, now, model_batch, hazards, conn):
         ad = _altimeter_divergence(observed_state)
         if ad:
             divergences.append(ad)
+        cc = _ceiling_check(observed_state)
+        if cc:
+            divergences.append(cc)
 
     lat, lon = _site_latlon(icao, conn)
     if lat is not None:
