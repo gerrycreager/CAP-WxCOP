@@ -315,34 +315,28 @@ def prime_index(grib_path):
             pass
 
 
-def extract_profile(grib_path, lat, lon):
-    """Same decode logic as hrrr_sounding_extract.py's extract_profile() --
-    same profile shape, same cfgrib short-name assumptions (gh/t/dpt/u/v).
-    Confirmed 2026-09-20 against a real RRFS pull: needed zero changes from
-    the HRRR version. Note the source file's decode is genuinely slower
-    (~5x HRRR's baseline, see module docstring) -- not a bug in this
-    function, a real cost of RRFS's GRIB2 structure."""
+def extract_profiles_batch(grib_path, points):
+    """Same decode logic as extract_profile() below, but opens/decodes the
+    GRIB dataset ONCE and pulls every point in `points` (a list of
+    (lat, lon) pairs) from that single decode. The expensive part of a
+    profile extraction is the dataset open/decode, not the per-point
+    nearest-index lookup -- added for mef_icing_turb.py's multi-site
+    current-conditions read (MEF primary + several satellites, same
+    cached F000 file), which would otherwise pay the full decode cost
+    once per site instead of once per build. Returns a list of profiles
+    (same shape as extract_profile()'s return), one per point, same
+    order -- an entry is None if nothing decodable was found for that
+    point."""
     import cfgrib
     import numpy as np
 
-    # Persist cfgrib's message index alongside the cached GRIB instead of
-    # rebuilding it from scratch (a full per-message eccodes key scan) on
-    # every call -- measured 2026-12-06: a cold decode of a 278MB cached
-    # prslev file took 29.7s either way, but a SECOND decode of the SAME
-    # cached file (a different lat/lon, same cycle/fhr -- the common case,
-    # since F000 is cron-primed hourly and many users request it) dropped
-    # to 17.0s reusing the index vs 45.3s rebuilding it from scratch with
-    # indexpath=''. cfgrib writes the index via an atomic exclusive-create
-    # (see FileIndex.from_indexpath_or_filestream) and falls back to a
-    # fresh in-memory build if two requests race to create it, so this is
-    # safe under concurrent decodes of a freshly-cached file. Verified
-    # output is byte-identical to the indexpath='' path. prime_index()
-    # above builds this same sidecar proactively from the priming cron.
+    # See extract_profile()'s comment on why indexpath is persisted
+    # alongside the cached GRIB rather than rebuilt per call.
     indexpath = _indexpath_for(grib_path)
     datasets = cfgrib.open_datasets(str(grib_path), backend_kwargs={'indexpath': indexpath})
     try:
-        by_level = {}
-        idx = None
+        by_level_list = [{} for _ in points]
+        idxs = None
         for ds in datasets:
             if 'isobaricInhPa' not in ds.coords:
                 continue
@@ -350,50 +344,82 @@ def extract_profile(grib_path, lat, lon):
             is_multi = np.ndim(ds.isobaricInhPa.values) > 0
             lats = ds.latitude.values
             lons = np.where(ds.longitude.values > 180, ds.longitude.values - 360, ds.longitude.values)
-            if idx is None:
-                idx = _nearest_index(lats, lons, lat, lon)
+            if idxs is None:
+                idxs = [_nearest_index(lats, lons, lat, lon) for lat, lon in points]
             for i, lv in enumerate(levels):
                 mb = int(round(float(lv)))
-                entry = by_level.setdefault(mb, {})
                 for var_name, key in (('gh', 'height_m'), ('t', 'temp_c'), ('dpt', 'dewpoint_c'),
                                        ('u', '_u'), ('v', '_v')):
                     if var_name not in ds.data_vars:
                         continue
                     arr = ds[var_name].values
-                    val = arr[i][idx] if is_multi else arr[idx]
-                    entry[key] = float(val)
-        if not by_level:
-            return None
+                    vals = arr[i] if is_multi else arr
+                    for p, idx in enumerate(idxs):
+                        by_level_list[p].setdefault(mb, {})[key] = float(vals[idx])
 
-        profile = []
-        for mb in sorted(by_level.keys(), reverse=True):
-            lv = by_level[mb]
-            temp_c = lv.get('temp_c')
-            if temp_c is not None and temp_c > 100:
-                temp_c -= 273.15
-            dewpoint_c = lv.get('dewpoint_c')
-            if dewpoint_c is not None and dewpoint_c > 100:
-                dewpoint_c -= 273.15
-            u, v = lv.get('_u'), lv.get('_v')
-            wind_dir = wind_speed = None
-            if u is not None and v is not None:
-                wind_dir = round((np.degrees(np.arctan2(-u, -v)) + 360) % 360)
-                wind_speed = round(np.hypot(u, v) * 1.94384)
-            profile.append({
-                'pressure_mb': mb,
-                'height_m': lv.get('height_m'),
-                'temp_c': round(temp_c, 1) if temp_c is not None else None,
-                'dewpoint_c': round(dewpoint_c, 1) if dewpoint_c is not None else None,
-                'wind_dir_deg': wind_dir,
-                'wind_speed_kt': wind_speed,
-            })
-        return profile
+        profiles = []
+        for by_level in by_level_list:
+            if not by_level:
+                profiles.append(None)
+                continue
+            profile = []
+            for mb in sorted(by_level.keys(), reverse=True):
+                lv = by_level[mb]
+                temp_c = lv.get('temp_c')
+                if temp_c is not None and temp_c > 100:
+                    temp_c -= 273.15
+                dewpoint_c = lv.get('dewpoint_c')
+                if dewpoint_c is not None and dewpoint_c > 100:
+                    dewpoint_c -= 273.15
+                u, v = lv.get('_u'), lv.get('_v')
+                wind_dir = wind_speed = None
+                if u is not None and v is not None:
+                    wind_dir = round((np.degrees(np.arctan2(-u, -v)) + 360) % 360)
+                    wind_speed = round(np.hypot(u, v) * 1.94384)
+                profile.append({
+                    'pressure_mb': mb,
+                    'height_m': lv.get('height_m'),
+                    'temp_c': round(temp_c, 1) if temp_c is not None else None,
+                    'dewpoint_c': round(dewpoint_c, 1) if dewpoint_c is not None else None,
+                    'wind_dir_deg': wind_dir,
+                    'wind_speed_kt': wind_speed,
+                })
+            profiles.append(profile)
+        return profiles
     finally:
         for ds in datasets:
             try:
                 ds.close()
             except Exception:
                 pass
+
+
+def extract_profile(grib_path, lat, lon):
+    """Same decode logic as hrrr_sounding_extract.py's extract_profile() --
+    same profile shape, same cfgrib short-name assumptions (gh/t/dpt/u/v).
+    Confirmed 2026-09-20 against a real RRFS pull: needed zero changes from
+    the HRRR version. Note the source file's decode is genuinely slower
+    (~5x HRRR's baseline, see module docstring) -- not a bug in this
+    function, a real cost of RRFS's GRIB2 structure.
+
+    Persists cfgrib's message index alongside the cached GRIB instead of
+    rebuilding it from scratch (a full per-message eccodes key scan) on
+    every call -- measured 2026-12-06: a cold decode of a 278MB cached
+    prslev file took 29.7s either way, but a SECOND decode of the SAME
+    cached file (a different lat/lon, same cycle/fhr -- the common case,
+    since F000 is cron-primed hourly and many users request it) dropped
+    to 17.0s reusing the index vs 45.3s rebuilding it from scratch with
+    indexpath=''. cfgrib writes the index via an atomic exclusive-create
+    (see FileIndex.from_indexpath_or_filestream) and falls back to a
+    fresh in-memory build if two requests race to create it, so this is
+    safe under concurrent decodes of a freshly-cached file. Verified
+    output is byte-identical to the indexpath='' path. prime_index()
+    above builds this same sidecar proactively from the priming cron.
+
+    A thin single-point wrapper around extract_profiles_batch() -- kept
+    as its own function since it's the existing single-site entry point
+    (get_rrfs_sounding(), used by Soundings)."""
+    return extract_profiles_batch(grib_path, [(lat, lon)])[0]
 
 
 def get_rrfs_sounding(lat, lon, date, cycle, fhr):
@@ -405,6 +431,21 @@ def get_rrfs_sounding(lat, lon, date, cycle, fhr):
         return None
     prune_cache()
     return extract_profile(grib_path, lat, lon)
+
+
+def get_rrfs_soundings_batch(points, date, cycle, fhr):
+    """Batch counterpart to get_rrfs_sounding() -- one fetch_and_cache()
+    and one extract_profiles_batch() decode shared across every point,
+    instead of a full redundant decode per point. `points` is a list of
+    (lat, lon) pairs; returns a list of profiles in the same order
+    (mef_icing_turb.py's multi-site current-conditions read is the first
+    caller -- a MEF build's primary + several satellites, all at the
+    same forecast hour)."""
+    grib_path = fetch_and_cache(date, cycle, int(fhr))
+    if grib_path is None:
+        return [None] * len(points)
+    prune_cache()
+    return extract_profiles_batch(grib_path, points)
 
 
 if __name__ == '__main__':

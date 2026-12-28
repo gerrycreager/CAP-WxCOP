@@ -1529,10 +1529,30 @@ def build_report(mission, opts):
     secs.append(sec)
 
     is_training = bool(mission.get("narrative"))
+    hz_bullets = ["%s %s %s–%sZ: %s" % (h.get("type", "HAZ"), h.get("severity", ""), h.get("start", ""), h.get("end", ""), h.get("note", ""))
+                  for h in mission.get("manual_hazards", [])]
+    # Model-implied icing/turbulence potential (current conditions, RRFS
+    # F000) -- a real computed signal alongside the PIREP/AIRMET pointer
+    # text above, not a replacement for it. Degrades silently (no bullets
+    # added) if RRFS prslev isn't available right now; see
+    # mef_icing_turb.py's module docstring for the diagnostic logic.
+    site_pts = [(s["icao"], s["lat"], s["lon"]) for s in ([site] + sats) if s.get("lat") and s.get("lon")]
+    if site_pts:
+        try:
+            from scripts import mef_icing_turb
+            for icao, layers in mef_icing_turb.icing_turbulence_for_sites(site_pts, now=now).items():
+                for lyr in layers:
+                    hz_bullets.append("%s %s %s %s\u2013%sft: %s" % (
+                        icao, lyr["severity"], lyr["rule"].upper(),
+                        lyr["bottom_ft"] if lyr["bottom_ft"] is not None else "?",
+                        lyr["top_ft"] if lyr["top_ft"] is not None else "?",
+                        lyr["detail"]))
+        except Exception:
+            pass
     hz_sec = {"title": "HAZARDS NOT IN THE TAF", "paras": ["Turbulence and icing are not forecast in a TAF. Severe/extreme turbulence and known or forecast icing are prohibited (%s, %s). "
                                                           "Check G-AIRMET/SIGMET/CWA, PIREPs%s." % (cites.get("conv", "10.11.12.5.4"), cites.get("ice", "10.11.12.5.5"),
                                                                                                      " and the instructor first-wave report" if is_training else "")],
-              "bullets": ["%s %s %s–%sZ: %s" % (h.get("type", "HAZ"), h.get("severity", ""), h.get("start", ""), h.get("end", ""), h.get("note", "")) for h in mission.get("manual_hazards", [])],
+              "bullets": hz_bullets,
               "table": None}
     secs.append(hz_sec)
 
