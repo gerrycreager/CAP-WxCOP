@@ -187,6 +187,11 @@
                         <label>Satellite fields (comma-separated ICAOs)</label>
                         <input type="text" id="missionSatellites" placeholder="KxxX, KxxX, KxxX">
                     </div>
+                    <div class="form-field" style="margin-bottom:10px;">
+                        <label>Weather gate (CAPR 70-10)</label>
+                        <label style="font-weight:normal; margin-right:14px;"><input type="radio" name="missionCriteria" value="capr7010_afam" checked> VFR-only (AFAM)</label>
+                        <label style="font-weight:normal;"><input type="radio" name="missionCriteria" value="capr7010_corporate"> IFR-capable (Corporate)</label>
+                    </div>
                     <button type="button" class="primary-btn" id="missionWatchBtn">Watch this mission</button>
                     <div id="missionShareLink" style="font-size:11.5px; color:#777; margin-top:6px; display:none;"></div>
                 </div>
@@ -210,7 +215,7 @@
                 </div>
             </div>
             <div id="quickLookCol">
-                <h2>Sites <span id="clusterOverall"></span></h2>
+                <h2>Sites <span id="clusterOverall"></span> <span id="criteriaLabel" style="font-size:11.5px; font-weight:normal; color:#777;"></span></h2>
                 <div id="loadingMsg" style="display:none;">Loading...</div>
                 <div id="errorMsg"></div>
                 <div class="quicklook-row" id="quickLookRow"></div>
@@ -475,11 +480,13 @@ function saveAndWatchMission() {
         document.getElementById('errorMsg').style.display = 'block';
         return;
     }
+    var criteriaEl = document.querySelector('input[name="missionCriteria"]:checked');
     var payload = {
         mission_id: missionId,
         primary: primary,
         satellites: document.getElementById('missionSatellites').value.split(',').map(function(s) { return s.trim(); }).filter(Boolean),
         mission_name: document.getElementById('missionName').value.trim() || null,
+        criteria: criteriaEl ? criteriaEl.value : 'capr7010_afam',
     };
     document.getElementById('errorMsg').style.display = 'none';
     document.getElementById('sitesPanel').style.display = 'block';
@@ -537,6 +544,8 @@ function loadSavedMission(missionId, skipUrlUpdate) {
             document.getElementById('missionPrimary').value = data.primary_icao;
             document.getElementById('missionSatellites').value = (data.satellites || []).join(', ');
             document.getElementById('missionName').value = (data.label || '').indexOf('Mission -- ') === 0 ? '' : data.label;
+            var savedCriteriaEl = document.querySelector('input[name="missionCriteria"][value="' + (data.criteria || 'capr7010_afam') + '"]');
+            if (savedCriteriaEl) savedCriteriaEl.checked = true;
             activeKey = null;
             activeMissionId = data.mission_id;
             document.getElementById('sitesPanel').style.display = 'block';
@@ -604,10 +613,13 @@ function scrollToSite(icao) {
     setTimeout(function() { card.classList.remove('flash'); }, 1600);
 }
 
+var CRITERIA_LABELS = { capr7010_afam: 'VFR-only (AFAM)', capr7010_corporate: 'IFR-capable (Corporate)' };
+
 function renderResult(data) {
     var badge = '<span class="status-pill status-' + data.overall + '">' + data.overall + '</span>';
     document.getElementById('clusterOverall').innerHTML = badge;
     document.getElementById('collapsedOverall').innerHTML = badge;
+    document.getElementById('criteriaLabel').textContent = data.criteria ? ('\u2014 ' + (CRITERIA_LABELS[data.criteria] || data.criteria) + ' weather gate') : '';
     document.getElementById('quickLookRow').innerHTML = data.sites.map(renderQuickLookTile).join('');
     document.getElementById('sitesList').innerHTML = data.sites.map(renderSite).join('');
     updateMapSites(data.sites);

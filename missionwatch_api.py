@@ -54,7 +54,8 @@ def api_mission():
     try:
         result = missionwatch_engine.evaluate_adhoc(
             body.get('primary'), satellites,
-            mission_name=body.get('mission_name'), mission_id=body.get('mission_id'))
+            mission_name=body.get('mission_name'), mission_id=body.get('mission_id'),
+            criteria=body.get('criteria'))
         return jsonify(result)
     except ValueError as e:
         return jsonify({'error': str(e)}), 400

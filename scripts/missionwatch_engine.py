@@ -25,15 +25,17 @@ forecast TEXT sequences in ways that need real meteorological judgment, not
 just threshold comparison -- deliberately not automated here. The page lists
 them as a manual-review reference instead of pretending to flag them.
 
-Also checks current METAR ceiling against CAPR 70-10's AFAM/VFR-only gate
-(see _ceiling_check()) -- not a Table A2.1 rule, and deliberately not a
-forecast-vs-observed divergence: a ceiling that's low but matches what the
-TAF already forecast would never trip the divergence checks above, even
-though it's a real, current go/no-go problem (the trigger case: KSEF on
-mission 27-T-3917, 1300-1600ft ceiling, correctly forecast, never flagged).
-Like the altimeter check, this is a current absolute-threshold check, not
-limited to reporting sites only -- it just has nothing to evaluate at a
-non-reporting outlying field, same as every other check here.
+Also checks current METAR ceiling against the mission's CAPR 70-10 weather
+gate -- AFAM/VFR-only (default) or IFR-capable Corporate, see
+DEFAULT_CRITERIA/VALID_CRITERIA and _ceiling_check() -- not a Table A2.1
+rule, and deliberately not a forecast-vs-observed divergence: a ceiling
+that's low but matches what the TAF already forecast would never trip the
+divergence checks above, even though it's a real, current go/no-go problem
+(the trigger case: KSEF on mission 27-T-3917, 1300-1600ft ceiling,
+correctly forecast, never flagged). Like the altimeter check, this is a
+current absolute-threshold check, not limited to reporting sites only --
+it just has nothing to evaluate at a non-reporting outlying field, same as
+every other check here.
 
 Reuses mef_engine.py's existing TAF/METAR parsing and get_taf()/get_metar()
 fallback logic wholesale rather than re-implementing it -- this module only
@@ -71,15 +73,26 @@ ALT_HIGH_INHG = 31.00
 ALT_LOW_INHG = 28.00
 SEVERE_TURB_ICING = ("SEV", "SEV-EXTM", "EXTM")
 
-# MISSIONWATCH has no per-mission criteria profile of its own (ad hoc/saved
-# missions don't persist one -- see mef_api.py's _mission_from_request()),
-# so the ceiling check below always uses the AFAM/VFR-only gate rather than
-# CAPR 70-10's IFR-capable corporate release tiers (800ft FRO / 500ft SFRO).
-# Those assume a mission can legally continue under IFR; a VFR-only AFAM
-# sortie (the common case here, e.g. cadet Flight Academy missions) cannot,
-# so its real ceiling floor is the 1000ft VFR gate, not the IFR tiers.
-_CEILING_CRITERIA_NAME = "capr7010_afam"
-_ceiling_criteria_cache = None
+# Which CAPR 70-10 weather gate applies to a mission -- VFR-only AFAM
+# (1000ft hard floor, no IFR release tiers) or IFR-capable Corporate (800ft
+# FRO / 500ft SFRO release tiers). Defaults to AFAM, the common case (e.g.
+# cadet Flight Academy missions can't legally continue under IFR at all).
+DEFAULT_CRITERIA = "capr7010_afam"
+VALID_CRITERIA = ("capr7010_afam", "capr7010_corporate")
+_criteria_cache = {}
+
+
+def _normalize_criteria(criteria):
+    criteria = (criteria or "").strip() or DEFAULT_CRITERIA
+    if criteria not in VALID_CRITERIA:
+        raise ValueError("unknown criteria %r -- must be one of %s" % (criteria, ", ".join(VALID_CRITERIA)))
+    return criteria
+
+
+def _load_criteria(criteria_name):
+    if criteria_name not in _criteria_cache:
+        _criteria_cache[criteria_name] = me.load_criteria(criteria_name)
+    return _criteria_cache[criteria_name]
 
 
 def _site_latlon(icao, conn):
@@ -166,28 +179,36 @@ def _altimeter_divergence(observed):
     return None
 
 
-def _ceiling_criteria():
-    global _ceiling_criteria_cache
-    if _ceiling_criteria_cache is None:
-        _ceiling_criteria_cache = me.load_criteria(_CEILING_CRITERIA_NAME)
-    return _ceiling_criteria_cache
-
-
-def _ceiling_check(observed):
+def _ceiling_check(observed, crit):
     """Absolute ceiling floor, not a forecast-vs-observed divergence (TAFs
     carry ceiling too, but a non-reporting outlying field has no forecast
-    layer to diverge from either -- this still needs to fire for it)."""
+    layer to diverge from either -- this still needs to fire for it).
+
+    Branches on the mission's criteria profile: AFAM/VFR-only missions have
+    a single hard floor (1000ft) with no IFR release tiers at all; IFR-
+    capable Corporate missions use the graduated FRO/SFRO ceiling tiers
+    (800/500ft) instead -- applying AFAM's VFR floor to a Corporate mission
+    would be wrong in the other direction (too strict: a Corporate mission
+    can legally release under IFR at 900ft, an AFAM one cannot)."""
     cl = me.ceiling_of(observed.get("clouds"))
     if cl is None:
         return None
     cov, ceil_ft = cl
-    crit = _ceiling_criteria()
-    vfr_min = crit["vfr_min_ceiling_ft"]
-    watch_lt = crit["advisory_ceil_lt"]
     ceil_txt = "%s%03d" % (cov, ceil_ft // 100)
-    if ceil_ft < vfr_min:
-        return {"rule": "ceiling", "severity": "ALERT",
-                "detail": "ceiling %s below the %dft AFAM/VFR-only minimum" % (ceil_txt, vfr_min)}
+    if crit.get("ifr_release_possible"):
+        sfro_min, fro_min = crit["sfro_min_ceiling_ft"], crit["fro_min_ceiling_ft"]
+        if ceil_ft < sfro_min:
+            return {"rule": "ceiling", "severity": "ALERT",
+                    "detail": "ceiling %s below the %dft release floor (Wing CC/CD/DO required)" % (ceil_txt, sfro_min)}
+        if ceil_ft < fro_min:
+            return {"rule": "ceiling", "severity": "WATCH",
+                    "detail": "ceiling %s below the %dft FRO tier (SFRO release required)" % (ceil_txt, fro_min)}
+    else:
+        vfr_min = crit["vfr_min_ceiling_ft"]
+        if ceil_ft < vfr_min:
+            return {"rule": "ceiling", "severity": "ALERT",
+                    "detail": "ceiling %s below the %dft AFAM/VFR-only minimum" % (ceil_txt, vfr_min)}
+    watch_lt = crit["advisory_ceil_lt"]
     if ceil_ft < watch_lt:
         return {"rule": "ceiling", "severity": "WATCH",
                 "detail": "ceiling %s below the %dft local advisory threshold" % (ceil_txt, watch_lt)}
@@ -233,7 +254,7 @@ def _overall(divergences):
     return "NORMAL"
 
 
-def evaluate_site(icao, now, model_batch, hazards, conn):
+def evaluate_site(icao, now, model_batch, hazards, conn, criteria_name=DEFAULT_CRITERIA):
     taf_text, taf_src = me.get_taf(icao, model_batch)
     metar_text, obs_time = me.get_metar(icao, now)
     if metar_text and not REAL_METAR_RE.match(metar_text):
@@ -263,7 +284,7 @@ def evaluate_site(icao, now, model_batch, hazards, conn):
         ad = _altimeter_divergence(observed_state)
         if ad:
             divergences.append(ad)
-        cc = _ceiling_check(observed_state)
+        cc = _ceiling_check(observed_state, _load_criteria(criteria_name))
         if cc:
             divergences.append(cc)
 
@@ -284,7 +305,7 @@ def evaluate_site(icao, now, model_batch, hazards, conn):
     }
 
 
-def _evaluate_sites(icaos, now):
+def _evaluate_sites(icaos, now, criteria_name=DEFAULT_CRITERIA):
     conn = me.get_connection()
     model_batch = me._model_taf_batch(icaos, now=now, until=now + timedelta(hours=3))
 
@@ -296,7 +317,7 @@ def _evaluate_sites(icaos, now):
         logger.warning("AIRMET/SIGMET fetch failed, icing/turb checks will show unforecast: %s", e)
         hazards = []
 
-    return [evaluate_site(icao, now, model_batch, hazards, conn) for icao in icaos]
+    return [evaluate_site(icao, now, model_batch, hazards, conn, criteria_name=criteria_name) for icao in icaos]
 
 
 def evaluate_cluster(cluster_key, now=None):
@@ -305,11 +326,13 @@ def evaluate_cluster(cluster_key, now=None):
         raise ValueError("unknown cluster: %s" % cluster_key)
     now = now or datetime.now(UTC)
     icaos = [preset["primary"]] + list(preset["satellites"])
+    criteria_name = _normalize_criteria(preset.get("criteria"))
 
-    sites = _evaluate_sites(icaos, now)
+    sites = _evaluate_sites(icaos, now, criteria_name=criteria_name)
     return {
         "cluster": cluster_key,
         "label": preset["label"],
+        "criteria": criteria_name,
         "generated_at": now.isoformat(),
         "sites": sites,
         "overall": _overall([d for s in sites for d in s["divergences"]]),
@@ -325,7 +348,7 @@ def _normalize_mission_id(mission_id):
     return mission_id
 
 
-def save_mission(mission_id, primary, satellites, mission_name=None):
+def save_mission(mission_id, primary, satellites, mission_name=None, criteria=None):
     """Upsert an ad hoc mission definition, keyed by the real CAP mission
     number -- this is what makes ?mission_id=27-A-0001 both the shareable
     URL and the real-world identifier, with no separate internal id."""
@@ -334,37 +357,40 @@ def save_mission(mission_id, primary, satellites, mission_name=None):
     if not primary:
         raise ValueError("primary field (ICAO) is required")
     satellites = [s.strip().upper() for s in (satellites or []) if s.strip()]
+    criteria = _normalize_criteria(criteria)
 
     conn = me.get_connection()
     cur = conn.cursor()
     cur.execute("""
         INSERT INTO observations.missionwatch_missions
-            (mission_id, mission_name, primary_icao, satellites, updated_at)
-        VALUES (%s, %s, %s, %s, NOW())
+            (mission_id, mission_name, primary_icao, satellites, criteria, updated_at)
+        VALUES (%s, %s, %s, %s, %s, NOW())
         ON CONFLICT (mission_id) DO UPDATE SET
             mission_name = EXCLUDED.mission_name,
             primary_icao = EXCLUDED.primary_icao,
             satellites = EXCLUDED.satellites,
+            criteria = EXCLUDED.criteria,
             updated_at = NOW()
-    """, (mission_id, mission_name, primary, satellites))
+    """, (mission_id, mission_name, primary, satellites, criteria))
     conn.commit()
     return {"mission_id": mission_id, "mission_name": mission_name,
-            "primary_icao": primary, "satellites": satellites}
+            "primary_icao": primary, "satellites": satellites, "criteria": criteria}
 
 
 def load_mission(mission_id):
     mission_id = _normalize_mission_id(mission_id)
     conn = me.get_connection()
     cur = conn.cursor()
-    cur.execute("""SELECT mission_id, mission_name, primary_icao, satellites
+    cur.execute("""SELECT mission_id, mission_name, primary_icao, satellites, criteria
                    FROM observations.missionwatch_missions WHERE mission_id = %s""", (mission_id,))
     row = cur.fetchone()
     if not row:
         raise ValueError("no saved mission %r -- watch it once first" % mission_id)
-    return {"mission_id": row[0], "mission_name": row[1], "primary_icao": row[2], "satellites": row[3]}
+    return {"mission_id": row[0], "mission_name": row[1], "primary_icao": row[2],
+            "satellites": row[3], "criteria": row[4]}
 
 
-def evaluate_adhoc(primary, satellites, mission_name=None, mission_id=None, now=None):
+def evaluate_adhoc(primary, satellites, mission_name=None, mission_id=None, now=None, criteria=None):
     """Ad hoc MISSION entry -- same real-time divergence checks as a preset
     cluster, but for a one-off primary+satellite field set with no entry in
     mef_clusters.py. Mirrors mef_api.py's own ad hoc MISSION path (Gerry
@@ -374,24 +400,29 @@ def evaluate_adhoc(primary, satellites, mission_name=None, mission_id=None, now=
 
     mission_id, when given, is the real CAP mission number (e.g. 27-A-0001)
     -- saved via save_mission() so the mission can be reloaded later by
-    GET /api/missionwatch/mission/<mission_id> (a shareable URL)."""
+    GET /api/missionwatch/mission/<mission_id> (a shareable URL).
+
+    criteria selects which CAPR 70-10 weather gate to apply (see
+    DEFAULT_CRITERIA/VALID_CRITERIA) -- defaults to AFAM/VFR-only."""
     primary = (primary or "").strip().upper()
     if not primary:
         raise ValueError("primary field (ICAO) is required")
     satellites = [s.strip().upper() for s in (satellites or []) if s.strip()]
+    criteria = _normalize_criteria(criteria)
 
     if mission_id:
-        save_mission(mission_id, primary, satellites, mission_name=mission_name)
+        save_mission(mission_id, primary, satellites, mission_name=mission_name, criteria=criteria)
 
     now = now or datetime.now(UTC)
     icaos = [primary] + satellites
 
-    sites = _evaluate_sites(icaos, now)
+    sites = _evaluate_sites(icaos, now, criteria_name=criteria)
     return {
         "cluster": None,
         "mission_id": _normalize_mission_id(mission_id) if mission_id else None,
         "primary_icao": primary,
         "satellites": satellites,
+        "criteria": criteria,
         "label": mission_name or ("Mission -- %s" % primary),
         "generated_at": now.isoformat(),
         "sites": sites,
@@ -404,7 +435,8 @@ def evaluate_saved_mission(mission_id, now=None):
     mission number, then run the same evaluation as evaluate_adhoc()."""
     saved = load_mission(mission_id)
     return evaluate_adhoc(saved["primary_icao"], saved["satellites"],
-                           mission_name=saved["mission_name"], mission_id=saved["mission_id"], now=now)
+                           mission_name=saved["mission_name"], mission_id=saved["mission_id"], now=now,
+                           criteria=saved["criteria"])
 
 
 MANUAL_REVIEW_RULES = [
