@@ -519,6 +519,17 @@ async function loadSavedMission(missionId, skipUrlUpdate, quiet) {
             if (quiet) return;
             throw new Error(data.error || 'Could not load saved mission');
         }
+        if (quiet) {
+            // A quiet lookup that actually finds something still needs to
+            // reveal the MISSION/Hub fields and clear any stale error --
+            // otherwise the primary/satellite fields populate while hidden
+            // (still in whatever mode/shape was active before), and the MEF
+            // renders successfully underneath an error message nothing ever
+            // cleared.
+            showError('');
+            selectPreset('MISSION');
+            selectMissionShape('hub');
+        }
         document.getElementById('missionPrimary').value = data.primary;
         document.getElementById('missionName').value = data.mission_name || '';
         document.getElementById('missionSatellites').value = data.satellites.join(', ');
