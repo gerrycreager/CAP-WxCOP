@@ -123,15 +123,7 @@ def _mission_from_request(args):
         route = {'legs': legs, 'return_ete_min': _int_or_none(route.get('return_ete_min')),
                  'return_airspeed_kt': _int_or_none(route.get('return_airspeed_kt'))} if legs else None
 
-    # Mission Number save/reload -- only for the no-legs hub+satellite
-    # shape (shares observations.missionwatch_missions with MISSIONWATCH,
-    # same table/format, see missionwatch_engine.save_mission()). Route/leg
-    # missions keep mission_id as a label only -- legs carry ETE/altitude/
-    # on-station data that table doesn't have room for.
     mission_id = (args.get('mission_id') or '').strip()
-    if mission_id and not route:
-        _mw_save_mission(mission_id, primary, satellites,
-                          mission_name=args.get('mission_name') or None)
 
     # Ad hoc MISSION defaults to the IFR-capable corporate (non-AFAM) profile,
     # not the AFAM VFR-only gate the RPP/NESA presets use -- confirmed this
@@ -322,6 +314,25 @@ def api_build_mission():
     try:
         body = request.get_json(force=True)
         rep = _generate_from_request(body)
+
+        # Mission Number save -- only for the no-legs hub+satellite shape
+        # (shares observations.missionwatch_missions with MISSIONWATCH).
+        # Deliberately NOT inside _mission_from_request(): that helper is
+        # also used by the read-only GeoJSON layer route
+        # (api_build_mission_geojson, "nothing is stored" by design) and
+        # the GET reload route -- a real mission (27-T-3917) had its
+        # satellites silently wiped when something polled the GeoJSON
+        # route with mission_id set but no satellites, which re-saved an
+        # empty list. Only this explicit POST save path writes, and only
+        # after a successful build.
+        mission_id = (body.get('mission_id') or '').strip()
+        if mission_id and not body.get('route'):
+            primary = (body.get('primary') or '').strip().upper()
+            raw_sats = body.get('satellites') or []
+            satellites = [s.strip().upper() for s in raw_sats if s.strip()]
+            _mw_save_mission(mission_id, primary, satellites,
+                              mission_name=body.get('mission_name') or None)
+
         return jsonify({'html': mef_engine.render_body_html(rep), 'overall': rep['overall'],
                         'meta': rep['meta'], 'notes': rep['notes']})
     except ValueError as e:
