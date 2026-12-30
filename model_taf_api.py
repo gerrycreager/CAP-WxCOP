@@ -54,8 +54,13 @@ def _lookup_stations(idents):
 
 
 def _generate_one(station_id, lat, lon, elev_ft, max_fhour):
-    model, cycle_dt, hourly = get_hourly_conditions(lat, lon, elev_ft, max_fhour=max_fhour)
+    # Computed before the fetch (not after) so the SAME issue_time both
+    # sizes how many extra forecast hours get_hourly_conditions() over-
+    # fetches to cover a stale cycle, and anchors build_taf_text()'s trim
+    # of that staleness -- using two different timestamps for those two
+    # jobs could leave a gap right at the edge of the over-fetched margin.
     issue_time = datetime.now(timezone.utc).replace(tzinfo=None, second=0, microsecond=0)
+    model, cycle_dt, hourly = get_hourly_conditions(lat, lon, elev_ft, max_fhour=max_fhour, issue_time=issue_time)
     if not hourly:
         return {
             'station': {'id': station_id, 'elevation_ft': elev_ft, 'lat': lat, 'lon': lon},

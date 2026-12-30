@@ -605,14 +605,32 @@ def _get_pool():
     return _POOL
 
 
-def get_hourly_conditions(lat, lon, elev_ft, max_fhour=18):
+def get_hourly_conditions(lat, lon, elev_ft, max_fhour=18, issue_time=None):
     """Try RRFS first; fall back to HRRR only if RRFS has no ready cycle at
     all (spec: "RRFS is primary; HRRR is a fallback only while it
     exists"). Returns (model_name, cycle_time, [(valid_time, cond), ...]).
     Fetches all forecast hours concurrently -- fetch_and_cache() already
     per-key-locks in rrfs_wind_fetch.py, so parallel fhours (different
     cache keys) is safe; rasterio/pygrib opens of different files are
-    independent reads."""
+    independent reads.
+
+    issue_time anchors the request to real "now" (defaults to actual
+    current time if not given). RRFS only posts a synoptic (00/06/12/18Z)
+    cycle every 6h -- find_cycle_covering() already picks the freshest one
+    that actually covers max_fhour, but that cycle's OWN F000 can already
+    be several hours in the past by the time a >17h request is served.
+    build_taf_text() used to silently treat hourly[0] (cycle F000) as
+    "current conditions" regardless of how stale it was -- a real bug
+    found 2026-12-29 comparing model TAFs against real NWS TAFs (several
+    sites' "current conditions" group didn't match reality because it was
+    actually describing the atmosphere up to ~6h earlier). Fixed by having
+    build_taf_text() trim anything at/before issue_time off the front of
+    `hourly` -- but that only works if there's still max_fhour's worth of
+    data LEFT after the trim, so this over-fetches by however many hours
+    the chosen cycle already is stale, provided the SAME cycle actually
+    has those extra hours posted (never chases an OLDER cycle just to get
+    more hours -- that would make staleness worse, not better)."""
+    issue_time = issue_time or datetime.now(timezone.utc).replace(tzinfo=None)
     ex = _get_pool()
     # Graceful degradation, per Gerry (2026-09-22): "If we can't do 30 hrs
     # we can at least do 24 from the latest run." Try the requested
@@ -625,13 +643,20 @@ def get_hourly_conditions(lat, lon, elev_ft, max_fhour=18):
         candidates.append(24)
     for fh in candidates:
         date, cyc = find_cycle_covering(fh)
-        if date:
-            cycle_dt = datetime.strptime(f'{date}{cyc}', '%Y%m%d%H')
-            jobs = [(date, cyc, cycle_dt, h, lat, lon, elev_ft) for h in range(0, fh + 1)]
-            results = list(ex.map(_rrfs_one_hour, jobs))
-            hourly = sorted((r for r in results if r is not None), key=lambda x: x[0])
-            if hourly:
-                return 'RRFS', cycle_dt, hourly
+        if not date:
+            continue
+        cycle_dt = datetime.strptime(f'{date}{cyc}', '%Y%m%d%H')
+        age_hours = max(0, math.ceil((issue_time - cycle_dt).total_seconds() / 3600))
+        total_fh = fh
+        if age_hours:
+            ext_date, ext_cyc = find_cycle_covering(age_hours + fh)
+            if (ext_date, ext_cyc) == (date, cyc):
+                total_fh = age_hours + fh
+        jobs = [(date, cyc, cycle_dt, h, lat, lon, elev_ft) for h in range(0, total_fh + 1)]
+        results = list(ex.map(_rrfs_one_hour, jobs))
+        hourly = sorted((r for r in results if r is not None), key=lambda x: x[0])
+        if hourly:
+            return 'RRFS', cycle_dt, hourly
 
     cycle_dt, cycle_dir = find_latest_hrrr_cycle()
     if not cycle_dt:
@@ -764,6 +789,18 @@ def build_taf_text(station, cycle_time, issue_time, hourly, elev_ft):
     """hourly: list of (valid_time, cond) tuples, hourly, ascending."""
     if not hourly:
         return None, {}
+
+    # Anchor to issue_time, not to whatever forecast hour happens to be
+    # first in `hourly` -- that's the model CYCLE's own F000, which can be
+    # hours stale by the time this runs (see get_hourly_conditions()'s
+    # docstring). Forecast-hour timestamps always land on the hour, so a
+    # plain >= comparison against issue_time naturally rounds up to the
+    # next available hour, matching how a real TAF's valid period starts
+    # at/just after its own issue time rather than at some earlier point.
+    # Falls back to the single freshest hour if issue_time is somehow past
+    # everything fetched, rather than producing an empty TAF.
+    fresh = [(t, c) for t, c in hourly if t >= issue_time] or hourly[-1:]
+    hourly = fresh
 
     valid_from = hourly[0][0]
     valid_to = hourly[-1][0] + timedelta(hours=1)
